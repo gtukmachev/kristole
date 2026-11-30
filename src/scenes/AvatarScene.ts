@@ -5,7 +5,7 @@ import { FONT_IMPACT, FONT_SLAB, MENU_ORANGE, MENU_PALE, MENU_WHITE, MENU_YELLOW
 import { drawFigure, pose } from '../game/figure';
 import { sfx } from '../game/sfx';
 import { storage, type Headgear, type Profile } from '../game/storage';
-import { GridNav, buttonItem, makeButton } from '../game/ui';
+import { GridNav, backButton, buttonItem, makeButton } from '../game/ui';
 import { menuBackdrop } from './MenuScene';
 
 const HEADGEAR: { id: Headgear; label: string }[] = [
@@ -60,6 +60,7 @@ export class AvatarScene extends Phaser.Scene {
     const nameBtn = makeButton(this, { x: 1020, y: 228, w: 200, h: 64, label: 'Rename', fontSize: 28, onClick: () => this.toggleEdit() });
     const gearBtn = makeButton(this, { x: 1020, y: 358, w: 200, h: 64, label: '◀  ▶', fontSize: 28, onClick: () => this.cycleGear(1) });
     const back = makeButton(this, { x: 800, y: 520, w: 260, h: 80, label: 'Done', fontSize: 38, onClick: () => this.leave() });
+    backButton(this, () => this.leave(), true);
 
     this.add.text(600, 420, keyHint('Rename: type letters, Enter to finish.\nHeadgear: ← → to change.', 'Rename: tap Rename, type, then Done on the keyboard.\nHeadgear: tap ◀ ▶ to change.'), { fontFamily: FONT_SLAB, fontSize: '18px', color: hex(MENU_PALE), lineSpacing: 6 });
 

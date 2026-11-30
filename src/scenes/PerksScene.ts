@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { hint as keyHint } from '../game/touch';
+import { backButton } from '../game/ui';
+import { isTouch, hint as keyHint } from '../game/touch';
 import { menuScene } from '../game/menuChoice';
 import { ACC, FONT_HAND, FONT_IMPACT, FONT_SLAB, HEIGHT, INK, INK_FAINT, INK_SOFT, PAPER, WIDTH, hex } from '../game/constants';
 import { DEMO_H, DEMO_W, drawPerkDemo } from '../game/perkDemo';
@@ -92,9 +93,8 @@ export class PerksScene extends Phaser.Scene {
       'Get perks: one free pick on level 0 of every chapter  ·  break things that wobble, put out candles, scare birds  ·  big zombies sometimes drop one, giants drop three', {
         fontFamily: FONT_HAND, fontSize: '18px', color: hex(INK), align: 'center', wordWrap: { width: 1180 },
       }).setOrigin(0.5).setDepth(11);
-    const back = this.add.text(WIDTH / 2, HEIGHT - 30, keyHint('↑ ↓  choose     Esc  back', '‹  Back'), { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '22px', color: hex(INK) })
-      .setOrigin(0.5).setDepth(11).setInteractive({ useHandCursor: true });
-    back.on('pointerup', () => this.close());
+    if (!isTouch()) this.add.text(WIDTH / 2, HEIGHT - 30, '↑ ↓  choose     Esc  back', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '22px', color: hex(INK) }).setOrigin(0.5).setDepth(11);
+    backButton(this, () => this.close(), false);
 
     const kb = this.input.keyboard!;
     kb.on('keydown-UP', () => this.setFocus(this.focus - 1));

@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { FONT_SLAB, MENU_ORANGE, MENU_WHITE, MENU_YELLOW, hex } from './constants';
+import { FONT_SLAB, INK, MENU_ORANGE, MENU_PALE, MENU_WHITE, MENU_YELLOW, hex } from './constants';
 import { sfx } from './sfx';
 
 export interface Button {
@@ -163,4 +163,22 @@ export class GridNav {
 
 export function buttonItem(b: Button) {
   return { focus: (f: boolean) => b.setFocus(f), activate: () => b.activate(), target: b.container as Phaser.GameObjects.GameObject };
+}
+
+/**
+ * "‹ Back" in the top left corner: the same on every screen reached from the main menu
+ * (Avatar, Weapon, Leaderboard, Perks, Controls). `dark` = on the dark menu backdrop.
+ */
+export function backButton(scene: Phaser.Scene, onBack: () => void, dark: boolean) {
+  const t = scene.add
+    .text(20, 14, '‹  Back', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '30px', color: dark ? hex(MENU_PALE) : hex(INK), padding: { x: 12, y: 10 } })
+    .setDepth(30)
+    .setInteractive({ useHandCursor: true });
+  t.on('pointerover', () => t.setAlpha(0.7));
+  t.on('pointerout', () => t.setAlpha(1));
+  t.on('pointerup', () => {
+    sfx.click();
+    onBack();
+  });
+  return t;
 }

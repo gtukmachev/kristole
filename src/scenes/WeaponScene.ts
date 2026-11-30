@@ -6,7 +6,7 @@ import { CHAPTERS, WEAPONS } from '../game/data';
 import { drawWeapon } from '../game/figure';
 import { sfx } from '../game/sfx';
 import { storage, type WeaponId } from '../game/storage';
-import { GridNav } from '../game/ui';
+import { GridNav, backButton } from '../game/ui';
 import { menuBackdrop } from './MenuScene';
 
 export class WeaponScene extends Phaser.Scene {
@@ -76,8 +76,6 @@ export class WeaponScene extends Phaser.Scene {
     const nav = new GridNav(this, [cards.map((c) => ({ focus: c.focus, activate: c.activate, target: c.zone }))], () => this.scene.start(menuScene(), { chapter: this.chapter }));
     nav.set(0, ids.indexOf(last));
     this.add.text(WIDTH / 2, HEIGHT - 30, keyHint(`← →  choose     Enter  ${this.fromMenu ? 'take it' : 'fight!'}     Esc  back`, `Tap a weapon to ${this.fromMenu ? 'take it' : 'fight!'}`), { fontFamily: FONT_SLAB, fontSize: '18px', color: '#888888' }).setOrigin(0.5);
-    // a way back without Esc (phones)
-    const back = this.add.text(36, 30, '‹  Back', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '26px', color: '#aaaaaa' }).setInteractive({ useHandCursor: true });
-    back.on('pointerup', () => this.scene.start(menuScene(), { chapter: this.chapter }));
+    backButton(this, () => this.scene.start(menuScene(), { chapter: this.chapter }), true);
   }
 }

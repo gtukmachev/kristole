@@ -3,6 +3,7 @@ import { FONT_IMPACT, FONT_SLAB, INK, INK_FAINT, INK_SOFT, PAPER, WIDTH, hex } f
 import { SCHEMES, type SchemeId, currentScheme, schemeAvailable, setScheme, setSimpleSwing, simpleSwing } from '../game/controls';
 import { menuScene } from '../game/menuChoice';
 import { sfx } from '../game/sfx';
+import { backButton } from '../game/ui';
 import { handsSwapped, setHandsSwapped } from '../game/touch';
 import { SimpleControls } from '../game/SimpleControls';
 import { JoystickControls } from '../game/TouchControls';
@@ -10,7 +11,7 @@ import type { PracticeScene } from './PracticeScene';
 
 /**
  * Controls screen (v9): pick and set up how to play.
- * Header: ‹ scheme name ›, ✕ on the left (leave, change nothing), round ✓ on the right (take this one and leave).
+ * Header: ‹ scheme name ›, ‹ Back on the left (leave, change nothing), round ✓ on the right (take this one and leave).
  * The ✓ is filled on the scheme in use, hollow on the others. Below: the practice ground (PracticeScene),
  * which slides sideways when you flip to the next scheme — by the arrows or a swipe over the header.
  */
@@ -21,7 +22,6 @@ export interface ControlsData {
 
 const HEADER_H = 92;
 const OK = { x: WIDTH - 56, y: 46 };
-const CANCEL = { x: 56, y: 46 };
 
 export class ControlsScene extends Phaser.Scene {
   private from: 'menu' | 'pause' = 'menu';
@@ -63,14 +63,8 @@ export class ControlsScene extends Phaser.Scene {
       return t;
     });
 
-    // ✕: leave, change nothing
-    const cg = this.add.graphics();
-    cg.lineStyle(4, INK, 1);
-    cg.strokeCircle(CANCEL.x, CANCEL.y, 30);
-    cg.lineStyle(6, INK, 1);
-    cg.lineBetween(CANCEL.x - 11, CANCEL.y - 11, CANCEL.x + 11, CANCEL.y + 11);
-    cg.lineBetween(CANCEL.x - 11, CANCEL.y + 11, CANCEL.x + 11, CANCEL.y - 11);
-    this.add.zone(CANCEL.x, CANCEL.y, 90, 90).setInteractive({ useHandCursor: true }).on('pointerup', () => this.leave());
+    // ‹ Back: leave, change nothing (the same corner and look as on the other screens)
+    backButton(this, () => this.leave(), false);
 
     // ✓: take this scheme and leave
     this.okG = this.add.graphics();
@@ -87,7 +81,10 @@ export class ControlsScene extends Phaser.Scene {
     });
 
     const kb = this.input.keyboard!;
-    kb.on('keydown-ESC', () => this.leave());
+    kb.on('keydown-ESC', () => {
+      sfx.click();
+      this.leave();
+    });
     kb.on('keydown-ENTER', () => this.apply());
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => kb.removeAllListeners());
     this.refresh();
@@ -237,7 +234,6 @@ export class ControlsScene extends Phaser.Scene {
   private leave() {
     if (this.busy) return;
     this.busy = true;
-    sfx.click();
     this.exit();
   }
 
