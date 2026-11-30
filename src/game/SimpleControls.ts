@@ -257,17 +257,22 @@ export class SimpleControls extends TouchInput {
   draw() {
     const g = this.g;
     g.clear();
+    // in the game the zones are not drawn (they're shown and set on the Controls screen); only the tap ring
+    if (!this.editable) {
+      this.drawTapRing();
+      return;
+    }
     const line = this.blockLine();
     const blocking = [...this.fingers.values()].some((f) => f.kind === 'block');
     const lx = WIDTH / 2 - 300; // zone names, left of the handles
     // block zone: a faint band above the control strip
     g.fillStyle(INK, blocking ? 0.16 : 0.05);
     g.fillRect(0, TOP_BAR_Y, WIDTH, line - TOP_BAR_Y);
-    this.dashed(line, this.editable ? 0.55 : 0.25);
+    this.dashed(line, 0.55);
     this.label('BLOCK', lx, (TOP_BAR_Y + line) / 2, blocking ? 0.7 : 0.35);
     if (this.showSplit()) {
       const mid = this.splitLine();
-      this.dashed(mid, this.editable ? 0.55 : 0.25);
+      this.dashed(mid, 0.55);
       this.label('tap: swing up', lx, (line + mid) / 2, 0.35);
       this.label('tap: swing down', lx, (mid + HEIGHT) / 2, 0.35);
     } else this.hideLabel('tap: swing up').hideLabel('tap: swing down');
@@ -288,7 +293,12 @@ export class SimpleControls extends TouchInput {
         g.fillTriangle(h.x, h.y + 20, h.x - 9, h.y + 6, h.x + 9, h.y + 6);
       }
     }
-    // a ring where a tap landed
+    this.drawTapRing();
+  }
+
+  /** A ring where a tap landed. */
+  private drawTapRing() {
+    const g = this.g;
     const fl = this.flash;
     if (fl && this.now() - fl.at < 160) {
       g.lineStyle(5, INK, 0.5 * (1 - (this.now() - fl.at) / 160));
