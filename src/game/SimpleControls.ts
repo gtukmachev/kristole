@@ -7,7 +7,7 @@ import { TOP_BAR_Y, TouchInput, emptyTouch, type TouchHost, type TouchOptions, t
 /**
  * Simple (v9): no stick, just thumbs, anywhere in the control strip at the bottom.
  *  - hold a finger on the right half: walk right; on the left half: walk left (at once, from the touch);
- *  - swipe up: jump; swipe up-and-sideways: jump and flip (towards the walk, or the swipe when standing);
+ *  - swipe up: jump; swipe up-and-sideways: jump and flip the way of the swipe (even against the walk);
  *  - swipe down: duck and stay down until you jump or walk;
  *  - tap: swing (alternately up / down, or by height: upper half of the strip = up, lower = down);
  *  - press above the strip: block, while held.
@@ -207,7 +207,8 @@ export class SimpleControls extends TouchInput {
     if (dir === 'upLeft' || dir === 'upRight') {
       // jump, and flip in the next frame (a second "up" right after take-off is a flip)
       this.flipNext = true;
-      this.flipDir = this.walkDir() || (dir === 'upLeft' ? -1 : 1);
+      // always the way of the swipe, even against the walk (the walking thumb takes over again after the flip)
+      this.flipDir = dir === 'upLeft' ? -1 : 1;
       this.flipDirUntil = this.now() + FLIP_DIR_MS;
     }
   }
