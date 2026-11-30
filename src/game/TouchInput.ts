@@ -37,6 +37,8 @@ export const TOP_BAR_Y = 135;
 export interface TouchOptions {
   /** Drawn in the world (moves with the camera: the Controls screen slides) instead of fixed on screen. */
   inWorld?: boolean;
+  /** The Controls screen: the layout can be changed while you play. */
+  editable?: boolean;
 }
 
 export abstract class TouchInput {

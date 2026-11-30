@@ -29,7 +29,6 @@ export class ControlsScene extends Phaser.Scene {
   private arrows!: Phaser.GameObjects.Text[];
   private okG!: Phaser.GameObjects.Graphics;
   private row: Phaser.GameObjects.Text[] = [];
-  private editing = false;
   private busy = false;
 
   constructor() {
@@ -40,7 +39,6 @@ export class ControlsScene extends Phaser.Scene {
     this.from = data?.from ?? 'menu';
     this.idx = Math.max(0, SCHEMES.findIndex((s) => s.id === currentScheme()));
     this.busy = false;
-    this.editing = false;
     this.row = [];
   }
 
@@ -115,13 +113,13 @@ export class ControlsScene extends Phaser.Scene {
   }
 
   /** A small white button in the row under the header. */
-  private chip(label: string, onTap: (t: Phaser.GameObjects.Text) => void, size = 24) {
+  private chip(label: string, onTap: (t: Phaser.GameObjects.Text, px: number) => void, size = 24) {
     const t = this.add.text(0, HEADER_H + 26, label, {
       fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: `${size}px`, color: hex(INK), backgroundColor: '#ffffff', padding: { x: 14, y: 6 },
     }).setOrigin(0.5).setInteractive({ useHandCursor: true });
-    t.on('pointerup', () => {
+    t.on('pointerup', (p: Phaser.Input.Pointer) => {
       sfx.click();
-      onTap(t);
+      onTap(t, p.x);
     });
     this.row.push(t);
     return t;
@@ -144,20 +142,6 @@ export class ControlsScene extends Phaser.Scene {
     this.row = [];
     const s = SCHEMES[this.idx];
     const joy = this.joystick;
-    if (this.editing && joy) {
-      // editing the layout: sizes, reset, done
-      const step = (label: string, what: 'stick' | 'outer' | 'button') => {
-        this.chip(`${label}  −`, () => joy.resize(what, -1), 22);
-        this.chip('+', () => joy.resize(what, 1), 22);
-      };
-      step(s.id === 'joy2' ? 'Inner ring' : 'Stick', 'stick');
-      if (s.id === 'joy2') step('Outer ring', 'outer');
-      step('Buttons', 'button');
-      this.chip('Reset', () => joy.resetLayout(), 22);
-      this.chip('Done ✓', () => this.setEditing(false), 22);
-      this.placeRow();
-      return;
-    }
     if (s.hands) {
       const label = () => (handsSwapped() ? 'Stick: right hand ⇄' : 'Stick: left hand ⇄');
       this.chip(label(), (t) => {
@@ -175,7 +159,11 @@ export class ControlsScene extends Phaser.Scene {
         this.placeRow();
       });
     }
-    if (joy) this.chip('Edit layout ✎', () => this.setEditing(true));
+    if (s.id === 'joy2' && joy) {
+      // one button: the left part shrinks the outer ring, the right part grows it
+      this.chip('−   Outer ring   +', (t, px) => joy.resizeOuter(px < t.x ? -1 : 1));
+    }
+    if (joy) this.chip('Reset', () => joy.resetLayout());
     // Simple: what a tap swings
     if (s.id === 'simple') {
       const label = () => (simpleSwing() === 'height' ? 'Swings: by height ⇄' : 'Swings: up, down in turn ⇄');
@@ -192,13 +180,6 @@ export class ControlsScene extends Phaser.Scene {
   private get joystick(): JoystickControls | undefined {
     const t = (this.scene.get('Practice') as PracticeScene).touchControls;
     return t instanceof JoystickControls ? t : undefined;
-  }
-
-  private setEditing(on: boolean) {
-    this.editing = on;
-    this.joystick?.setEditing(on);
-    this.practice.editing = on;
-    this.buildRow();
   }
 
   private drawOk(filled: boolean, live: boolean) {
@@ -223,7 +204,6 @@ export class ControlsScene extends Phaser.Scene {
   /** Flip to the next (1) or previous (-1) scheme: the practice ground slides away, the next one slides in. */
   private go(d: number) {
     const to = this.idx + d;
-    if (this.editing) this.setEditing(false);
     if (this.busy || to < 0 || to >= SCHEMES.length) return;
     this.busy = true;
     sfx.click();

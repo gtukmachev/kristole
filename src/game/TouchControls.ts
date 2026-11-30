@@ -12,8 +12,9 @@ import { TOP_BAR_Y, TouchInput, emptyTouch, type TouchHost, type TouchOptions, t
  * Joystick 2 (v9): the same, plus an outer ring around the stick. Thumb up into the outer ring = a second
  * jump (flip in the air, wall bounce); back to the inner ring and up again = another one. The ring lights up.
  * The rings don't slide after the thumb; they can also stay in one place ("fixed").
- * Layout (v9): sizes and button places come from the scheme's saved layout; the Controls screen edits it
- * (drag the stick and the buttons, − / + sizes). Pause button and perk bar: see TouchInput.
+ * Layout (v9): sizes and button places come from the scheme's saved layout. On the Controls screen it is
+ * always editable while you play: one element is picked (dashed ring); drag its ✥ handle to move it,
+ * − / + next to it or a two-finger pinch anywhere to resize it. Pause button and perk bar: see TouchInput.
  */
 
 /** Second jump on Joystick 1: a tiny "down a bit, up again" of the thumb (× stick travel). */
@@ -39,15 +40,21 @@ export class JoystickControls extends TouchInput {
   /** Lowest thumb point since re-arming (null = from rest: first jump). */
   private troughDy: number | null = null;
   private flash = new Map<FightButton, number>();
-  // ---- layout editor
-  editing = false;
-  picked: EditPick | null = null;
+  // ---- layout editor (Controls screen only)
+  private editable: boolean;
+  picked: EditPick = 'stick';
   private drag: { id: number; dx: number; dy: number } | null = null;
+  /** Two fingers that came down together: resizing the picked element. */
+  private pinch: { a: number; b: number; d0: number; size0: number } | null = null;
+  /** The last finger that came down (a second one soon after = a pinch). */
+  private lastDown: { id: number; t: number; picked: EditPick } | null = null;
+  private points = new Map<number, { x: number; y: number }>();
   private editLabel?: Phaser.GameObjects.Text;
 
   constructor(scene: Phaser.Scene, host: TouchHost, private rings: 1 | 2 = 1, opts: TouchOptions = {}, private scheme: SchemeId = rings === 2 ? 'joy2' : 'joy1') {
     super(scene, host, opts);
     this.lay = joyLayout(scheme);
+    this.editable = !!opts.editable;
   }
 
   get layout(): JoyLayout {
@@ -66,6 +73,8 @@ export class JoystickControls extends TouchInput {
     this.inOuter = false;
     this.pendingJump = false;
     this.drag = null;
+    this.pinch = null;
+    this.points.clear();
   }
 
   private get R() {
@@ -109,27 +118,24 @@ export class JoystickControls extends TouchInput {
   }
 
   protected onDown(id: number, { x, y }: { x: number; y: number }) {
-    if (this.editing) {
-      this.editDown(id, x, y);
-      return;
-    }
+    if (this.editable && this.editDown(id, x, y)) return;
     if (this.stickSide(x)) {
       if (this.stick) return;
       const home = this.lay.fixed && this.rings === 2 ? this.stickHome() : { x, y };
       this.stick = { id, bx: home.x, by: home.y, x, y };
+      // picked only by touching the stick itself, not anywhere on its half
+      if (this.editable && Math.hypot(x - this.stickHome().x, y - this.stickHome().y) < this.elementBox('stick').r) this.picked = 'stick';
       return;
     }
     const b = this.zoneAt(x, y);
     if (!b) return;
     this.held.set(id, b);
     this.press(b);
+    if (this.editable) this.picked = b;
   }
 
   protected onMove(id: number, { x, y }: { x: number; y: number }) {
-    if (this.editing) {
-      this.editMove(id, x, y);
-      return;
-    }
+    if (this.editable && this.editMove(id, x, y)) return;
     const s = this.stick;
     if (s && s.id === id) {
       s.x = x;
@@ -156,48 +162,113 @@ export class JoystickControls extends TouchInput {
   }
 
   protected onUp(id: number) {
+    this.points.delete(id);
     if (this.drag?.id === id) {
       this.drag = null;
+      setJoyLayout(this.scheme, this.lay);
+    }
+    if (this.pinch && (this.pinch.a === id || this.pinch.b === id)) {
+      this.pinch = null;
       setJoyLayout(this.scheme, this.lay);
     }
     if (this.stick?.id === id) this.stick = null;
     this.held.delete(id);
   }
 
-  // ---- layout editor: drag the stick and the buttons, − / + sizes (from the Controls screen)
+  // ---- layout editor (Controls screen): the picked element has a ✥ handle and − / + next to it
 
   protected override acceptsMouse() {
-    return this.editing;
+    return this.editable;
   }
 
-  setEditing(on: boolean) {
-    this.reset();
-    this.editing = on;
-    this.picked = on ? this.picked : null;
-  }
-
-  /** Element under a point (in edit mode). */
-  private elementAt(x: number, y: number): EditPick | null {
-    for (const id of BUTTON_IDS) {
-      const b = this.lay.buttons[id];
-      if (Math.hypot(x - this.mx(b.x), y - b.y) < b.r + 14) return id;
+  /** Centre and outer radius of an element on screen. */
+  private elementBox(e: EditPick) {
+    if (e === 'stick') {
+      const h = this.stickHome();
+      return { x: h.x, y: h.y, r: this.rings === 2 ? this.outerR + 24 : this.R + 18 };
     }
-    const h = this.stickHome();
-    if (Math.hypot(x - h.x, y - h.y) < this.R + 30) return 'stick';
-    return null;
+    const b = this.lay.buttons[e];
+    return { x: this.mx(b.x), y: b.y, r: b.r };
   }
 
-  private editDown(id: number, x: number, y: number) {
-    const e = this.elementAt(x, y);
-    this.picked = e;
-    if (!e) return;
-    const p = e === 'stick' ? this.lay.stick : this.lay.buttons[e];
-    this.drag = { id, dx: this.mx(p.x) - x, dy: p.y - y };
+  /** Where the picked element's − ✥ + go: above it if there is room, else below, else beside. */
+  tools() {
+    const { x, y, r } = this.elementBox(this.picked);
+    const T = 30; // tool circle radius
+    const gap = 2 * T + 10;
+    let cy = y - r - T - 12;
+    if (cy < TOP_BAR_Y + T + 4) cy = y + r + T + 12;
+    let cx = x;
+    if (cy > HEIGHT - T - 4) {
+      // no room above or below: beside it, towards the middle of the screen
+      cy = Phaser.Math.Clamp(y, TOP_BAR_Y + T + 4, HEIGHT - T - 4);
+      cx = x < WIDTH / 2 ? x + r + gap * 1.5 : x - r - gap * 1.5;
+    }
+    cx = Phaser.Math.Clamp(cx, gap + T, WIDTH - gap - T);
+    return { minus: { x: cx - gap, y: cy }, move: { x: cx, y: cy }, plus: { x: cx + gap, y: cy }, r: T };
   }
 
-  private editMove(id: number, x: number, y: number) {
+  /** Size of the picked element (stick travel or button radius). */
+  private pickedSize() {
+    return this.picked === 'stick' ? this.lay.stickR : this.lay.buttons[this.picked].r;
+  }
+
+  private setPickedSize(v: number) {
+    if (this.picked === 'stick') {
+      const [lo, hi] = LAYOUT_LIMITS.stickR;
+      this.lay.stickR = Math.round(Phaser.Math.Clamp(v, lo, hi));
+    } else {
+      const [lo, hi] = LAYOUT_LIMITS.buttonR;
+      this.lay.buttons[this.picked].r = Math.round(Phaser.Math.Clamp(v, lo, hi));
+    }
+  }
+
+  /** A touch on the editor (tools, or a second finger for a pinch): true = taken, not a game touch. */
+  private editDown(id: number, x: number, y: number): boolean {
+    this.points.set(id, { x, y });
+    const now = this.scene.time.now;
+    // two fingers down almost together: a pinch (resize the picked element), not a game touch
+    const prev = this.lastDown;
+    this.lastDown = { id, t: now, picked: this.picked };
+    const pp = prev && this.points.get(prev.id);
+    if (prev && pp && now - prev.t < 250 && !this.drag) {
+      if (this.stick?.id === prev.id) this.stick = null;
+      this.held.delete(prev.id);
+      this.swings = [];
+      // the first finger may have picked something else on its way down: the pinch is for the one picked before
+      this.picked = prev.picked;
+      this.pinch = { a: prev.id, b: id, d0: Math.max(20, Math.hypot(x - pp.x, y - pp.y)), size0: this.pickedSize() };
+      return true;
+    }
+    const t = this.tools();
+    const hit = (p: { x: number; y: number }) => Math.hypot(x - p.x, y - p.y) < t.r + 8;
+    if (hit(t.move)) {
+      const e = this.elementBox(this.picked);
+      const src = this.picked === 'stick' ? this.lay.stick : this.lay.buttons[this.picked];
+      // drag by the handle: the element keeps its offset from the finger
+      this.drag = { id, dx: this.mx(src.x) - x + (e.x - this.mx(src.x)), dy: src.y - y };
+      return true;
+    }
+    if (hit(t.minus) || hit(t.plus)) {
+      const st = this.picked === 'stick' ? LAYOUT_LIMITS.stickR[2] : LAYOUT_LIMITS.buttonR[2];
+      this.setPickedSize(this.pickedSize() + (hit(t.plus) ? st : -st));
+      setJoyLayout(this.scheme, this.lay);
+      return true;
+    }
+    return false;
+  }
+
+  private editMove(id: number, x: number, y: number): boolean {
+    if (this.points.has(id)) this.points.set(id, { x, y });
+    const pn = this.pinch;
+    if (pn && (pn.a === id || pn.b === id)) {
+      const a = this.points.get(pn.a);
+      const b = this.points.get(pn.b);
+      if (a && b) this.setPickedSize(pn.size0 * (Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) / pn.d0));
+      return true;
+    }
     const d = this.drag;
-    if (!d || d.id !== id || !this.picked) return;
+    if (!d || d.id !== id) return false;
     const pick = this.picked;
     const r = pick === 'stick' ? this.R + 18 : this.lay.buttons[pick].r;
     // keep it on its own half and on the screen
@@ -208,23 +279,14 @@ export class JoystickControls extends TouchInput {
     const p = pick === 'stick' ? this.lay.stick : this.lay.buttons[pick];
     p.x = sx;
     p.y = sy;
+    return true;
   }
 
-  /** − / + for a size: the stick travel, the outer ring, or the picked button (all buttons if none is picked). */
-  resize(what: 'stick' | 'outer' | 'button', dir: number) {
-    const l = this.lay;
-    if (what === 'stick') {
-      const [lo, hi, st] = LAYOUT_LIMITS.stickR;
-      l.stickR = Phaser.Math.Clamp(l.stickR + dir * st, lo, hi);
-    } else if (what === 'outer') {
-      const [lo, hi, st] = LAYOUT_LIMITS.outerK;
-      l.outerK = Math.round(Phaser.Math.Clamp(l.outerK + dir * st, lo, hi) * 10) / 10;
-    } else {
-      const [lo, hi, st] = LAYOUT_LIMITS.buttonR;
-      const ids = this.picked && this.picked !== 'stick' ? [this.picked] : BUTTON_IDS;
-      for (const id of ids) l.buttons[id].r = Phaser.Math.Clamp(l.buttons[id].r + dir * st, lo, hi);
-    }
-    setJoyLayout(this.scheme, l);
+  /** The outer ring of Joystick 2 (− / + in the row under the header). */
+  resizeOuter(dir: number) {
+    const [lo, hi, st] = LAYOUT_LIMITS.outerK;
+    this.lay.outerK = Math.round(Phaser.Math.Clamp(this.lay.outerK + dir * st, lo, hi) * 10) / 10;
+    setJoyLayout(this.scheme, this.lay);
   }
 
   setFixed(on: boolean) {
@@ -237,13 +299,12 @@ export class JoystickControls extends TouchInput {
     this.lay = defaultLayout();
     this.lay.fixed = fixed;
     setJoyLayout(this.scheme, this.lay);
-    this.picked = null;
+    this.picked = 'stick';
   }
 
   /** What the fingers say this frame. Swing presses are handed out once. */
   read(): TouchState {
     const st: TouchState = emptyTouch();
-    if (this.editing) return st;
     const R = this.R;
     const s = this.stick;
     if (s) {
@@ -312,13 +373,14 @@ export class JoystickControls extends TouchInput {
     g.clear();
     const now = this.scene.time.now;
     const R = this.R;
-    const ed = this.editing;
+    const ed = this.editable;
     // the stick
     const s = this.stick;
     const home = this.stickHome();
     const bx = s ? Phaser.Math.Clamp(s.bx, R, WIDTH - R) : home.x;
     const by = s ? Phaser.Math.Clamp(s.by, TOP_BAR_Y + 5 + R, HEIGHT - 20) : home.y;
     const on = !!s || ed;
+    // a fixed stick is drawn where it stays; a floating one rests at home
     if (this.rings === 2) {
       // the outer ring: lit while the thumb is in it
       const outerR = this.outerR + 24;
@@ -345,7 +407,7 @@ export class JoystickControls extends TouchInput {
     }
     g.fillStyle(INK, on ? 0.5 : 0.22);
     g.fillCircle(kx, ky, KNOB_R);
-    if (ed && this.picked === 'stick') this.pickRing(bx, by, (this.rings === 2 ? this.outerR + 24 : R + 18) + 8);
+    if (ed && this.picked === 'stick') this.pickRing(home.x, home.y, this.elementBox('stick').r + 8);
     // the buttons
     const heldIds = new Set(this.held.values());
     for (const id of BUTTON_IDS) {
@@ -359,15 +421,40 @@ export class JoystickControls extends TouchInput {
       this.icon(id, x, b.y, lit, b.r / 64);
       if (ed && this.picked === id) this.pickRing(x, b.y, b.r + 10);
     }
-    // edit mode: a hint
-    if (ed) {
-      if (!this.editLabel) {
-        this.editLabel = this.scene.add.text(WIDTH / 2, TOP_BAR_Y + 60, 'Drag the stick and the buttons · tap one, then − / +', {
-          fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '22px', color: hex(INK),
-        }).setOrigin(0.5).setDepth(151).setScrollFactor(this.g.scrollFactorX);
+    if (ed) this.drawTools();
+    else this.editLabel?.setVisible(false);
+  }
+
+  /** − ✥ + next to the picked element, and a hint line. */
+  private drawTools() {
+    const g = this.g;
+    const t = this.tools();
+    for (const [k, p] of Object.entries({ minus: t.minus, move: t.move, plus: t.plus })) {
+      g.fillStyle(0xffffff, 0.95);
+      g.fillCircle(p.x, p.y, t.r);
+      g.lineStyle(3, INK, 0.9);
+      g.strokeCircle(p.x, p.y, t.r);
+      g.lineStyle(5, INK, 1);
+      if (k !== 'move') g.lineBetween(p.x - 11, p.y, p.x + 11, p.y);
+      if (k === 'plus') g.lineBetween(p.x, p.y - 11, p.x, p.y + 11);
+      if (k === 'move') {
+        // ✥: four arrows
+        g.lineStyle(3, INK, 1);
+        g.lineBetween(p.x - 15, p.y, p.x + 15, p.y);
+        g.lineBetween(p.x, p.y - 15, p.x, p.y + 15);
+        g.fillStyle(INK, 1);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ax = p.x + dx * 17, ay = p.y + dy * 17;
+          g.fillTriangle(ax + dx * 4, ay + dy * 4, ax - dy * 6 - dx * 4, ay + dx * 6 - dy * 4, ax + dy * 6 - dx * 4, ay - dx * 6 - dy * 4);
+        }
       }
-      this.editLabel.setVisible(true);
-    } else this.editLabel?.setVisible(false);
+    }
+    if (!this.editLabel) {
+      this.editLabel = this.scene.add.text(WIDTH / 2, TOP_BAR_Y + 34, 'Tap a control to pick it · drag ✥ to move · pinch or − / + to resize', {
+        fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '20px', color: hex(INK),
+      }).setOrigin(0.5).setDepth(151).setScrollFactor(this.g.scrollFactorX).setAlpha(0.7);
+    }
+    this.editLabel.setVisible(true);
   }
 
   /** A dashed ring around the picked element. */
