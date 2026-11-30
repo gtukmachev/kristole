@@ -1,7 +1,7 @@
 {
   "name": "kristole",
   "private": true,
-  "version": "9.1.0-alpha",
+  "version": "9.2.0-alpha",
   "type": "module",
   "scripts": {
     "dev": "vite",
