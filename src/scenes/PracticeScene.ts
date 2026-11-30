@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { ARENA_LEFT, ARENA_RIGHT, FONT_SLAB, GROUND_Y, HEIGHT, INK, INK_FAINT, INK_SOFT, PAPER, WIDTH, hex, setAccent, ACC } from '../game/constants';
 import { SCHEMES, schemeAvailable, type SchemeId } from '../game/controls';
 import { Dummy } from '../game/Dummy';
+import { drawFigure, pose } from '../game/figure';
 import { addGameKeys, keyboardInput, mergeTouch, type GameKeys } from '../game/keyInput';
 import { NO_PERKS, Player, type PlayerHost, type Rect, type SwingKind } from '../game/Player';
 import { sfx } from '../game/sfx';
@@ -70,6 +71,7 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     g.fillStyle(live ? INK_FAINT : 0xb0b0aa, 0.5);
     g.fillRect(0, GROUND_Y + 4, WIDTH, HEIGHT - GROUND_Y);
     if (this.scheme === 'keyboard') this.drawKeys(live);
+    if (this.scheme === 'simple') this.drawSimpleHints();
     if (!live) {
       // a phone: the keyboard is only shown, there is nothing to try
       this.add.text(WIDTH / 2, 520, 'For computers', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '40px', color: hex(INK_SOFT) }).setOrigin(0.5);
@@ -134,6 +136,72 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     this.sliding = true;
     this.touch?.reset();
     this.tweens.add({ targets: this.cameras.main, scrollX: dir * WIDTH, duration: 220, ease: 'Cubic.easeIn', onComplete: done });
+  }
+
+  /**
+   * Simple: how to play it, drawn on the wall like a cave painting (still pictures, no animation):
+   * a thumb swipes up-and-sideways on each side and the hero flips that way; a thumb taps and the hero swings.
+   */
+  private drawSimpleHints() {
+    const g = this.add.graphics().setDepth(1);
+    const c = 0x8a7f72; // dull ochre-grey, like paint on a rock
+    const a = 0.55;
+    const weapon = storage.getWeapon() ?? 'sword';
+    const stand = pose({ lean: 0.06, fThigh: 0.16, fShin: 0.04, bThigh: -0.18, bShin: -0.06, fUpper: 0.55, fFore: 1.45, bUpper: -0.25, bFore: 0.35, weapon: 2.55 });
+    const tuck = pose({ lean: 0.6, head: 0.3, fThigh: 2.0, fShin: 0.3, bThigh: 1.7, bShin: 0.0, fUpper: 1.2, fFore: 2.4, bUpper: 0.8, bFore: 2.2, weapon: 2.4 });
+    const swing = pose({ lean: -0.12, fThigh: 0.35, fShin: 0.05, bThigh: -0.3, bShin: -0.1, fUpper: 2.6, fFore: 2.85, bUpper: -0.9, bFore: -0.6, weapon: 3.0 });
+    const fig = (x: number, y: number, dir: number, p: ReturnType<typeof pose>, rot = 0) =>
+      drawFigure(g, x, y, dir, 0.6, { ...p, rot }, { kind: 'player', weapon, ink: c, alpha: a });
+    /** A thumb: a rounded finger with a nail, pointing up. */
+    const thumb = (x: number, y: number) => {
+      g.lineStyle(4, c, a);
+      g.strokeRoundedRect(x - 15, y - 26, 30, 62, 14);
+      g.strokeRoundedRect(x - 9, y - 20, 18, 18, 6);
+    };
+    const arrow = (x0: number, y0: number, x1: number, y1: number) => {
+      g.lineStyle(5, c, a);
+      g.lineBetween(x0, y0, x1, y1);
+      const ang = Math.atan2(y1 - y0, x1 - x0);
+      g.fillStyle(c, a);
+      g.fillTriangle(
+        x1 + Math.cos(ang) * 10, y1 + Math.sin(ang) * 10,
+        x1 + Math.cos(ang + 2.5) * 16, y1 + Math.sin(ang + 2.5) * 16,
+        x1 + Math.cos(ang - 2.5) * 16, y1 + Math.sin(ang - 2.5) * 16,
+      );
+    };
+    /** Swipe up-and-sideways on one side → the hero flips that way (start, upside down, landing). */
+    const flipPicture = (cx: number, dir: number) => {
+      thumb(cx - dir * 130, 420);
+      arrow(cx - dir * 130, 382, cx - dir * 80, 330);
+      // the jump: a dashed arc with three hero figures along it
+      const x0 = cx - 30 * dir, x1 = cx + 160 * dir, top = 300, base = 450;
+      g.lineStyle(3, c, a * 0.8);
+      for (let i = 0; i < 20; i += 2) {
+        const t0 = i / 20, t1 = (i + 1) / 20;
+        const p = (t: number) => ({ x: x0 + (x1 - x0) * t, y: base - (base - top) * 4 * t * (1 - t) });
+        g.lineBetween(p(t0).x, p(t0).y, p(t1).x, p(t1).y);
+      }
+      fig(x0, base, dir, stand);
+      fig((x0 + x1) / 2, top + 30, dir, tuck, Math.PI);
+      fig(x1, base, dir, stand);
+    };
+    flipPicture(260, 1);
+    flipPicture(WIDTH - 260, -1);
+    // tap → swing
+    const tx = WIDTH / 2;
+    thumb(tx - 60, 420);
+    g.lineStyle(3, c, a);
+    for (let i = 0; i < 6; i++) {
+      // little rays where the thumb hits the screen
+      const ang = -Math.PI / 2 + (i - 2.5) * 0.45;
+      g.lineBetween(tx - 60 + Math.cos(ang) * 40, 394 + Math.sin(ang) * 40, tx - 60 + Math.cos(ang) * 54, 394 + Math.sin(ang) * 54);
+    }
+    fig(tx + 40, 450, 1, swing);
+    const label = (x: number, y: number, t: string) =>
+      this.add.text(x, y, t, { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '20px', color: hex(c) }).setOrigin(0.5).setAlpha(0.85).setDepth(1);
+    label(260, 272, 'swipe up-right: flip');
+    label(WIDTH - 260, 272, 'swipe up-left: flip');
+    label(tx, 272, 'tap: swing');
   }
 
   /** The keys and what they do, on the wall behind the ground. */
