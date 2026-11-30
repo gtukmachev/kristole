@@ -70,6 +70,11 @@ const SPOT_SIZE: Partial<Record<SpotKind, [number, number]>> = {
   cabinet: [96, 186], armor: [60, 160], throne: [110, 200], mausoleum: [110, 170],
 };
 
+/** Touch hint for the chosen control scheme. */
+const touchHint = (t: { joy1: string; joy2: string; simple: string }) => {
+  const s = currentScheme();
+  return s === 'joy2' ? t.joy2 : s === 'simple' ? t.simple : t.joy1;
+};
 const overlap = (a: Rect, b: Rect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
 /** Long sword perk: knockback multiplier (pushes a zombie out of its reach). */
@@ -353,7 +358,11 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     if (this.chapter === 0 && this.levelIdx <= 0) {
       hint.setText(keyHint(
         '← →  move    ↑ / Space  jump (again in air = flip)    ↓  duck    W  swing up    S  swing down    A / D  block    1…0  perks    Esc  pause',
-        'Stick: walk, ↑ jump (again in air = flip), ↓ duck\nButtons: swing up, swing down, block · tap a perk at the top',
+        touchHint({
+          joy1: 'Stick: walk, ↑ jump (again in air = flip), ↓ duck\nButtons: swing up, swing down, block · tap a perk at the top',
+          joy2: 'Stick: walk, ↑ jump, on up into the outer ring = flip, ↓ duck\nButtons: swing up, swing down, block · tap a perk at the top',
+          simple: 'Hold left / right: walk · swipe up: jump, up-and-sideways: flip · swipe down: duck\nTap: swing · press up high: block · tap a perk at the top',
+        }),
       ));
       if (isTouch()) hint.setY(HEIGHT - 190);
       hint.setAlpha(1);
@@ -1379,9 +1388,17 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       if (z.size === 'small') this.tip('jump', 'Small zombies bite your legs — JUMP (↑)!\nOnly a DOWN swing (S) reaches them.');
       else this.tip('duck', 'This one swings high — DUCK (hold ↓) or BLOCK (hold A / D)!\nThe shield bar wears down and refills.');
     }
-    if (this.zombies.some((z) => z.size === 'big' && z.state === 'walk')) this.tip('flip', keyHint('Too big to jump over? Jump, then press ↑ again while holding ← or →\nto FLIP right through it!', 'Too big to jump over? Jump, then push the stick up again\n(up and to the side) to FLIP right through it!'));
+    if (this.zombies.some((z) => z.size === 'big' && z.state === 'walk')) this.tip('flip', keyHint('Too big to jump over? Jump, then press ↑ again while holding ← or →\nto FLIP right through it!', touchHint({
+      joy1: 'Too big to jump over? Jump, then push the stick up again\n(up and to the side) to FLIP right through it!',
+      joy2: 'Too big to jump over? Push the stick up into the outer ring\n(a bit to the side) to FLIP right through it!',
+      simple: 'Too big to jump over? Swipe up and to the side\nto FLIP right through it!',
+    })));
     if (this.zombies.some((z) => z.size === 'giant' && z.state === 'walk')) this.tip('giant', 'A GIANT! Duck its swing and keep hitting.\nSwing UP (W) does more damage.');
-    if (this.levelIdx === 0 && this.phase === 'between' && this.waveIdx === 0) this.tip('wall', keyHint('Tip: jump into a wall, then press ↑ again to bounce off it!', 'Tip: jump into a wall, then push the stick up again to bounce off it!'));
+    if (this.levelIdx === 0 && this.phase === 'between' && this.waveIdx === 0) this.tip('wall', keyHint('Tip: jump into a wall, then press ↑ again to bounce off it!', touchHint({
+      joy1: 'Tip: jump into a wall, then push the stick up again to bounce off it!',
+      joy2: 'Tip: jump into a wall, then push the stick into the outer ring to bounce off it!',
+      simple: 'Tip: jump into a wall, then swipe up again to bounce off it!',
+    })));
     if (this.levelIdx === 0 && this.phase === 'wave' && this.phaseT > 9) this.tip('secret', 'Psst… things that wobble may hide a PERK.\nHit them, put out candles, scare the birds!');
   }
 

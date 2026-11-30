@@ -26,6 +26,8 @@ const waitFor = async (pg, fn, arg, ms = 5000) => {
 // ---------- phone (iPhone 13, landscape)
 const ctx = await browser.newContext({ ...devices['iPhone 13 landscape'] });
 const pg = await ctx.newPage();
+// v9: phones start on Simple; these checks are for Joystick 1
+await pg.addInitScript(() => { if (!localStorage.getItem('kristole.controls')) localStorage.setItem('kristole.controls', 'joy1'); });
 pg.on('pageerror', (e) => errors.push(e.message));
 const cdp = await ctx.newCDPSession(pg);
 /** game coords -> CSS px on the page */
@@ -122,16 +124,14 @@ check(await waitFor(pg, () => window.__scene.perkLeft[0] > 0, null, 800), 'tap o
 await tap(1240, 40);
 check(await waitFor(pg, () => window.__kristole.scene.isActive('Pause') && window.__kristole.scene.isPaused('Game'), null, 1000), 'pause button pauses');
 const items = await pg.evaluate(() => window.__kristole.scene.getScene('Pause').children.list.filter((o) => o.type === 'Text').map((t) => t.text));
-check(items.includes('Stick: left hand') && items.some((t) => t.startsWith('Sound:')), `pause has Sound + hands items (${items.join(' | ')})`);
+check(items.includes('Controls') && items.some((t) => t.startsWith('Sound:')), `pause has Sound + Controls items (${items.join(' | ')})`);
 
-// swap hands from the pause menu, then resume: the stick is on the right now
+// v9: the hands switch lives on the Controls screen; here: switch it (as Controls does), then resume
 const tapText = async (label) => {
   const p = await pg.evaluate((label) => { const t = window.__kristole.scene.getScene('Pause').children.list.find((o) => o.text === label); return { x: t.x, y: t.y }; }, label);
   await tap(p.x, p.y);
 };
-await tapText('Stick: left hand');
-await sleep(200);
-check(await pg.evaluate(() => window.localStorage.getItem('kristole.touchSwap') === '1'), 'hands swapped (saved)');
+await pg.evaluate(() => window.localStorage.setItem('kristole.touchSwap', '1'));
 await tapText('Resume');
 await waitFor(pg, () => window.__kristole.scene.isActive('Game') && !window.__kristole.scene.isPaused('Game'), null, 1000);
 await sleep(300);
@@ -186,7 +186,7 @@ check(!(await dp.evaluate(() => !!window.__scene.touch)), 'desktop: no touch con
 await dp.mouse.click(1240, 40);
 check(await waitFor(dp, () => window.__kristole.scene.isActive('Pause'), null, 1000), 'desktop: pause button click pauses');
 const dItems = await dp.evaluate(() => window.__kristole.scene.getScene('Pause').children.list.filter((o) => o.type === 'Text').map((t) => t.text));
-check(!dItems.some((t) => t.startsWith('Stick')), 'desktop: no hands item in pause');
+check(dItems.includes('Controls') && !dItems.some((t) => t.startsWith('Stick')), 'desktop: Controls in pause, no hands item');
 
 check(errors.length === 0, `no page errors ${errors.join(' / ')}`);
 await browser.close();

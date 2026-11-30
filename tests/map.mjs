@@ -165,7 +165,7 @@ try {
     // --- 5. debug switch between menus, remembered ---
     await pg.goto(base + '?debug=true');
     await waitFor(pg, () => window.__kristole?.scene.isActive('MapMenu'));
-    await pg.mouse.click(1210, 50); // "⇄ classic menu"
+    await pg.mouse.click(1210, 80); // "⇄ classic menu" (moved below the sound button in 9.8)
     ok(await waitFor(pg, () => window.__kristole.scene.isActive('Menu')), 'debug button switches to the classic menu');
     await pg.goto(base);
     ok(await waitFor(pg, () => window.__kristole?.scene.isActive('Menu')), 'choice remembered');
