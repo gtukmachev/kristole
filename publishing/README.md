@@ -13,6 +13,7 @@
 | [03-small-screens-touch.md](03-small-screens-touch.md) | Телефоны, планшеты, сенсорное управление |
 | [04-rollout.md](04-rollout.md) | Публиковаться по частям: сначала одна площадка, потом больше |
 | [05-monetization.md](05-monetization.md) | Нужна ли монетизация и какая |
+| [06-domain.md](06-domain.md) | Домены kristole.com / kristole.app (куплены 30.11.2026) и план переезда игры на kristole.com |
 
 ## Цель
 

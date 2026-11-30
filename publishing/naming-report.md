@@ -124,7 +124,7 @@
 - Google Play хуже находит редкие слова, пока у приложения мало установок (подмешивает «Kristo»).
 
 **Что занять первым (по порядку):**
-1. Домен **kristole.com**, потом kristole.app (HTTPS обязателен, хорошо подходит для лендинга) и, по желанию, kristole.io и inkzombies.com.
+1. Домен **kristole.com**, потом kristole.app (**оба куплены 30.11.2026**, см. [06-domain.md](06-domain.md)) (HTTPS обязателен, хорошо подходит для лендинга) и, по желанию, kristole.io и inkzombies.com.
 2. Хэндлы: YouTube `@kristole`, itch.io `kristole`, TikTok `@kristolegame`, Telegram `@kristolegame` (канал или бот). Потом проверить вручную и занять X, Instagram, Reddit (`r/kristole`) и Discord.
 3. Имя пакета: **`com.kristole.game`**. Оно же Bundle ID в Apple. Если планируется студия, можно `com.<студия>.kristole`, но лучше привязать к своему домену kristole.com. Имя пакета в Google Play потом **изменить нельзя**.
 4. Google Play Console: создать приложение с названием «Kristole: Ink Zombies». Google Play не резервирует названия, имя пакета закрепляется при первой загрузке сборки.
