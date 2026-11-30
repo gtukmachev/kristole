@@ -39,9 +39,9 @@ function set(k: string, v: string) {
   }
 }
 
-/** Computers start on the keyboard, phones and tablets on Joystick 1. */
+/** Computers start on the keyboard, phones and tablets on Simple. */
 export function defaultScheme(): SchemeId {
-  return isTouch() ? 'joy1' : 'keyboard';
+  return isTouch() ? 'simple' : 'keyboard';
 }
 
 export function currentScheme(): SchemeId {

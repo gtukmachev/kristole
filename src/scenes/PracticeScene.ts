@@ -132,11 +132,11 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     this.tweens.add({ targets: cam, scrollX: 0, duration: 260, ease: 'Cubic.easeOut', onComplete: () => (this.sliding = false) });
   }
 
-  /** Slide away to this side, then call done. */
+  /** Flipping to the next (1) / previous (-1) scheme: this ground slides away left / right, then call done. */
   slideOut(dir: number, done: () => void) {
     this.sliding = true;
     this.touch?.reset();
-    this.tweens.add({ targets: this.cameras.main, scrollX: -dir * WIDTH, duration: 220, ease: 'Cubic.easeIn', onComplete: done });
+    this.tweens.add({ targets: this.cameras.main, scrollX: dir * WIDTH, duration: 220, ease: 'Cubic.easeIn', onComplete: done });
   }
 
   /** The keys and what they do, on the wall behind the ground. */
