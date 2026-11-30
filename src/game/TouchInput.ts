@@ -16,6 +16,9 @@ export interface TouchHost {
   onPause(): void;
   /** Pause button centre (screen space); null = no pause button. */
   pauseAt: { x: number; y: number } | null;
+  /** Sound button centre (screen space) and what it does. */
+  soundAt?: { x: number; y: number };
+  onSound?(): void;
   /** The hero is in the air (Simple: a short touch then doesn't steer). */
   inAir?(): boolean;
 }
@@ -99,6 +102,11 @@ export abstract class TouchInput {
     if (h.pauseAt && Math.hypot(x - h.pauseAt.x, y - h.pauseAt.y) < 52) {
       this.reset();
       h.onPause();
+      return;
+    }
+    // sound button (next to pause)
+    if (h.soundAt && h.onSound && Math.hypot(x - h.soundAt.x, y - h.soundAt.y) < 32) {
+      h.onSound();
       return;
     }
     // perk bar (top middle)

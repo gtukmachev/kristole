@@ -12,7 +12,7 @@ import {
 import { CHAPTERS } from '../game/data';
 import { storage } from '../game/storage';
 import { sfx } from '../game/sfx';
-import { GridNav, type NavItem } from '../game/ui';
+import { GridNav, type NavItem, drawSpeaker } from '../game/ui';
 import { drawFigure, lerpPose, pose, type Pose, type ZombieVariant } from '../game/figure';
 import { penLine, rng, type G } from '../game/background';
 import {
@@ -539,14 +539,20 @@ export class MapMenuScene extends Phaser.Scene {
     const small = { fontFamily: 'Helvetica, Arial, sans-serif', fontSize: '15px', color: '#555555' };
     this.add.text(16, 14, `Hi, ${storage.getProfile().name}!`, { ...small, fontStyle: 'bold', color: hex(TITLE_BROWN) }).setDepth(11);
     this.add.text(16, 36, 'GAME DESIGN BY LEO T.', { ...small, fontSize: '13px' }).setDepth(11);
-    // M toggles the sound; on a phone the label itself is the button
-    const soundLabel = () => (isTouch() ? `${sfx.muted ? 'sound off' : 'sound on'} (tap)  ·  v${__APP_VERSION__}` : `M — sound  ·  v${__APP_VERSION__}`);
-    const soundT = this.add.text(WIDTH - 16, 14, soundLabel(), { ...small, fontSize: isTouch() ? '18px' : '13px', color: '#888888' }).setOrigin(1, 0).setDepth(11)
-      .setInteractive({ useHandCursor: true });
-    soundT.on('pointerup', () => {
+    // sound on / off: a speaker button in the top right corner (M on a computer); the version next to it
+    const SB = { x: WIDTH - 36, y: 34 };
+    const soundG = this.add.graphics().setDepth(11);
+    const drawSound = () => {
+      soundG.clear();
+      drawSpeaker(soundG, SB.x, SB.y, sfx.muted, TITLE_BROWN, 1);
+    };
+    drawSound();
+    this.add.zone(SB.x, SB.y, 64, 64).setDepth(12).setInteractive({ useHandCursor: true }).on('pointerup', () => {
       sfx.toggleMute();
-      soundT.setText(soundLabel());
+      drawSound();
     });
+    this.input.keyboard!.on('keydown-M', () => this.time.delayedCall(0, drawSound));
+    this.add.text(SB.x - 34, 14, isTouch() ? `v${__APP_VERSION__}` : `M — sound  ·  v${__APP_VERSION__}`, { ...small, fontSize: '13px', color: '#888888' }).setOrigin(1, 0).setDepth(11);
 
     const defs: { label: string; off?: boolean; act: () => void }[] = [
       { label: 'Play', act: () => this.go(this.heroTarget) },
@@ -601,7 +607,7 @@ export class MapMenuScene extends Phaser.Scene {
     nav.set(1, 0);
 
     if (isDebug()) {
-      const t = this.add.text(WIDTH - 16, 40, '⇄ classic menu', {
+      const t = this.add.text(WIDTH - 16, 66, '⇄ classic menu', {
         fontFamily: 'Helvetica, Arial, sans-serif', fontSize: '14px', color: '#ffffff', backgroundColor: '#8f3a08', padding: { x: 8, y: 5 },
       }).setOrigin(1, 0).setDepth(14).setInteractive({ useHandCursor: true });
       t.on('pointerup', () => {

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { drawSpeaker } from '../game/ui';
 import {
   ACC, ACCENTS, ARENA_LEFT, ARENA_RIGHT, FIG, FONT_HAND, FONT_IMPACT, GROUND_Y, HEIGHT, INK, INK_SOFT, WIDTH, hex, rgbOf, setAccent,
 } from '../game/constants';
@@ -76,6 +77,8 @@ const LONG_SHOVE = 6;
 
 /** Pause button centre (screen space). */
 const PAUSE_BTN = { x: WIDTH - 40, y: 40 };
+/** Sound on / off, next to the pause button (phones have no M key). */
+const SOUND_BTN = { x: WIDTH - 100, y: 40 };
 
 export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
   private chapter = 0;
@@ -338,13 +341,14 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     const level = txt(WIDTH / 2, 14, levelName, 22).setOrigin(0.5, 0);
     this.perkBar = new PerkBar(this);
     const wave = txt(WIDTH / 2, 42, '', 20).setOrigin(0.5, 0).setColor(hex(INK_SOFT));
-    const score = txt(PAUSE_BTN.x - 40, 12, '', 34).setOrigin(1, 0);
-    const combo = txt(PAUSE_BTN.x - 40, 52, '', 24).setOrigin(1, 0);
+    const score = txt(SOUND_BTN.x - 40, 12, '', 34).setOrigin(1, 0);
+    const combo = txt(SOUND_BTN.x - 40, 52, '', 24).setOrigin(1, 0);
     this.drawPauseButton();
     const banner = txt(WIDTH / 2, 250, '', 84).setOrigin(0.5).setAlpha(0);
     const sub = txt(WIDTH / 2, 320, '', 30, FONT_HAND).setOrigin(0.5).setAlpha(0);
     const hint = txt(WIDTH / 2, HEIGHT - 42, '', 20, FONT_HAND).setOrigin(0.5).setAlpha(0);
-    const mute = (isTouch() ? txt(PAUSE_BTN.x - 40, 84, 'SOUND OFF', 18) : txt(WIDTH - 24, HEIGHT - 34, 'SOUND OFF (M)', 18)).setOrigin(1, 0).setVisible(sfx.muted);
+    // the speaker button shows on / off; the old text stays hidden
+    const mute = txt(WIDTH - 24, HEIGHT - 34, '', 18).setOrigin(1, 0).setVisible(false);
     this.hud = { hp, score, combo, level, wave, banner, sub, hint, mute };
     if (this.chapter === 0 && this.levelIdx <= 0) {
       hint.setText(keyHint(
@@ -414,7 +418,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       return;
     }
     if (JD(k.m)) sfx.toggleMute();
-    this.hud.mute.setVisible(sfx.muted);
+    this.drawSoundButton();
 
     if (this.hitStop > 0) {
       this.hitStop -= dt;
@@ -515,8 +519,28 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       onPerk: (i) => this.perkPresses.push(i),
       onPause: () => this.openPause(),
       pauseAt: PAUSE_BTN,
+      soundAt: SOUND_BTN,
+      onSound: () => sfx.toggleMute(),
       inAir: () => !this.player.onGround,
     }, this.touchScheme);
+  }
+
+  private soundG?: Phaser.GameObjects.Graphics;
+  private soundShown?: boolean;
+
+  /** Sound button next to pause: redrawn when the sound is switched (here, by M, or in the pause menu). */
+  private drawSoundButton() {
+    if (!this.soundG) {
+      this.soundG = this.add.graphics().setDepth(100).setScrollFactor(0);
+      const z = this.add.zone(SOUND_BTN.x, SOUND_BTN.y, 56, 56).setScrollFactor(0).setDepth(100).setInteractive({ useHandCursor: true });
+      z.on('pointerup', (p: Phaser.Input.Pointer) => {
+        if (!p.wasTouch) sfx.toggleMute();
+      });
+    }
+    if (this.soundShown === sfx.muted) return;
+    this.soundShown = sfx.muted;
+    this.soundG.clear();
+    drawSpeaker(this.soundG, SOUND_BTN.x, SOUND_BTN.y, sfx.muted, INK);
   }
 
   /** Pause button, top right (taps go through the touch controls, the mouse clicks it here). */

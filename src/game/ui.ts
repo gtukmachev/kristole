@@ -182,3 +182,27 @@ export function backButton(scene: Phaser.Scene, onBack: () => void, dark: boolea
   });
   return t;
 }
+
+/** A speaker: sound on (with waves) or off (crossed out). Drawn into `g` around (x, y). */
+export function drawSpeaker(g: Phaser.GameObjects.Graphics, x: number, y: number, muted: boolean, color: number, alpha = 0.85) {
+  g.lineStyle(3, color, alpha);
+  g.strokeCircle(x, y, 24);
+  g.fillStyle(color, alpha);
+  // the speaker: a small box and a cone
+  g.fillRect(x - 13, y - 5, 7, 10);
+  g.fillTriangle(x - 7, y - 5, x + 2, y - 12, x + 2, y + 12);
+  g.fillRect(x - 7, y - 5, 9, 10);
+  if (muted) {
+    g.lineStyle(3, color, alpha);
+    g.lineBetween(x + 6, y - 6, x + 14, y + 6);
+    g.lineBetween(x + 14, y - 6, x + 6, y + 6);
+  } else {
+    g.lineStyle(2.5, color, alpha);
+    g.beginPath();
+    g.arc(x + 3, y, 7, -0.9, 0.9);
+    g.strokePath();
+    g.beginPath();
+    g.arc(x + 3, y, 12, -0.9, 0.9);
+    g.strokePath();
+  }
+}
