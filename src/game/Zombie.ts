@@ -65,12 +65,8 @@ export class Zombie {
   private lungeCooldown = 1 + Math.random() * 2;
   /** Freeze perk: stuck to the ground until this time. */
   private frozenUntil = 0;
-  /** Invisibility perk: the zombie doesn't see the player and just wanders about. */
-  ignorePlayer = false;
-  private wanderDir = Math.random() < 0.5 ? -1 : 1;
-  private wanderT = 0;
-  /** Hit while the player is invisible: strike back once in that direction. */
-  private retaliateDir = 0;
+  /** Slow perk: 0.5 = moves, swings and strikes at half speed (not while coming in). */
+  slow = 1;
   /** Dawn perk: crumbles to dust instead of falling dead. */
   ash = false;
   private shootCooldown = 1.5 + Math.random() * 2;
@@ -172,7 +168,6 @@ export class Zombie {
     if (!this.alive) return false;
     this.hp -= dmg;
     this.flashUntil = this.time + 0.12;
-    if (this.ignorePlayer) this.retaliateDir = -dirX;
     if (this.hp <= 0) {
       this.killedBy = kind;
       this.setState('dying');
@@ -211,6 +206,8 @@ export class Zombie {
   }
 
   update(dt: number, player: Player) {
+    // slowed: its clock runs slower (walk cycle, windup, strike, recover…), except while rising / landing
+    if (this.slow < 1 && this.state !== 'rising' && this.state !== 'falling') dt *= this.slow;
     this.time += dt;
     this.stateT += dt;
     const d = this.def;
@@ -247,27 +244,6 @@ export class Zombie {
         break;
       }
       case 'walk': {
-        if (this.retaliateDir) {
-          // hit by something it can't see: swing back that way
-          this.facing = this.retaliateDir;
-          this.retaliateDir = 0;
-          this.aimLow = false;
-          this.body.setVelocityX(0);
-          this.setState('windup');
-          sfx.zombieAttack();
-          break;
-        }
-        if (this.ignorePlayer) {
-          this.wanderT -= dt;
-          const nearWall = (this.wanderDir < 0 && this.body.blocked.left) || (this.wanderDir > 0 && this.body.blocked.right);
-          if (this.wanderT <= 0 || nearWall) {
-            this.wanderDir = nearWall ? -this.wanderDir : Math.random() < 0.5 ? -1 : 1;
-            this.wanderT = 1.2 + Math.random() * 2.5;
-          }
-          this.facing = this.wanderDir;
-          this.body.setVelocityX(this.wanderDir * this.speed * 0.45 * (this.blocked ? 0.3 : 1));
-          break;
-        }
         if (!player.dead) this.facing = dx >= 0 ? 1 : -1;
         // The player standing on a ledge above (not just jumping): only swing if the blow really reaches.
         const onLedge = player.onGround && this.footY - player.footY > 20;
@@ -309,7 +285,7 @@ export class Zombie {
           }
           const lunge = this.time < this.lungeUntil ? 2.6 : 1;
           const sp = player.dead ? this.speed * 0.3 : this.speed * lunge * (this.blocked ? 0.15 : 1);
-          this.body.setVelocityX(this.facing * sp);
+          this.body.setVelocityX(this.facing * sp * this.slow);
         }
         this.groanAt -= dt;
         if (this.groanAt <= 0) {

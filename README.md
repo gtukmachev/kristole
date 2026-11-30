@@ -63,7 +63,7 @@ Menus also work with the mouse.
   out of the earth, cave mouths, crypt doors, coffins, barrels, cabinets, armour stands, dropping from ledges and
   chapel windows, or floating down on parachutes.
 - **Perks** (v4): 10 slots at the top, keys 1…0, from weakest to strongest: Sharp blade, Freeze, Long sword,
-  Spear, Invisible, Berserk, Cocoon, Ghost, Angel, Dawn. A perk is spent when switched on and works for ~10 seconds.
+  Spear, Slow, Berserk, Cocoon, Ghost, Angel, Dawn. A perk is spent when switched on and works for ~10 seconds.
   You get them three ways:
   - every chapter starts with **level 0**: three free perks (out of the first five), take one;
   - **hidden** in each place: things that wobble (pots, skulls, crates), candle pairs to put out, birds to scare away;

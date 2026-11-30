@@ -35,10 +35,10 @@ export interface PlayerPerks {
   berserk: boolean;
   invinc: boolean;
   ghost: boolean;
-  invis: boolean;
+  slow: boolean;
   freeze: boolean;
 }
-export const NO_PERKS: PlayerPerks = { sword: false, long: false, spear: false, berserk: false, invinc: false, ghost: false, invis: false, freeze: false };
+export const NO_PERKS: PlayerPerks = { sword: false, long: false, spear: false, berserk: false, invinc: false, ghost: false, slow: false, freeze: false };
 const LONG_MUL = 1.5;
 const GHOST_SCALE = 1 / 1.5;
 const BERSERK_TICK = 0.065;
@@ -565,10 +565,8 @@ export class Player {
       headgear: this.profile.headgear,
       time: this.time,
       vx: this.body.velocity.x,
-      alpha: blink ? 0.35 : fx.invis ? 0.45 : fx.ghost ? 0.75 : 1,
+      alpha: blink ? 0.35 : fx.ghost ? 0.75 : 1,
       weaponScale: (1 - this.guard) * this.reachMul,
-      ink: fx.invis ? ACC.main : undefined,
-      fill: fx.invis ? ACC.soft : undefined,
     });
     if (fx.long && this.guard < 0.5) {
       // accent edge on the stretched blade

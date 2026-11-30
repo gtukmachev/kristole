@@ -132,14 +132,18 @@ export function drawPerkDemo(g: Phaser.GameObjects.Graphics, id: PerkId, time: n
       }
       break;
     }
-    case 'invis': {
-      // the zombie just wanders, the see-through hero strolls up and hits it; it swings back blindly
-      const zx = 230 + Math.sin(t * 2.6) * 40;
-      const zFacing = Math.cos(t * 2.6) > 0 ? 1 : -1;
-      const hx = 60 + 70 * seg(t, 0, 1.0);
-      const back = t > 1.5 && t < 2.0;
-      zombie(zx, back ? (t < 1.7 ? Z_WIND : Z_STRIKE) : t > 1.35 && t < 1.5 ? Z_HURT : zWalk(t), { flash: t > 1.35 && t < 1.45, facing: back ? -1 : zFacing });
-      hero(hx, swing(t, 1.2), { ink: ACC.main, fill: ACC.soft, alpha: 0.5 });
+    case 'slow': {
+      // a zombie plods in at half speed, winds up slowly; the hero hits it twice before it strikes
+      const zx = 290 - 70 * seg(t, 0, 1.4);
+      const wind = t > 1.4 && t < 2.3;
+      zombie(zx, wind ? Z_WIND : zWalk(t * 0.5), { flash: (t > 1.55 && t < 1.65) || (t > 1.95 && t < 2.05) });
+      hero(130, t > 1.45 && t < 1.7 ? swing(t, 1.45) : t > 1.85 && t < 2.1 ? swing(t, 1.85) : P_IDLE);
+      // little "slow" marks over the zombie
+      g.lineStyle(2, ACC.main, 0.8);
+      for (let k = 0; k < 3; k++) {
+        const yy = Y(GY - 92 - k * 9);
+        g.lineBetween(X(zx - 12 + k * 4), yy, X(zx + 12 - k * 4), yy);
+      }
       break;
     }
     case 'berserk': {

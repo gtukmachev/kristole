@@ -73,11 +73,11 @@ await page.screenshot({ path: 'tests/shots/v4-ghost.png' });
 const hp0 = await page.evaluate(() => { const sc = window.__scene; sc.player.god = false; const h = sc.player.hp; sc.player.damage(30, 1); return h; });
 s = await snap();
 ok(s.hp === hp0, `GHOST can't be hurt (hp ${hp0} → ${s.hp})`);
-// cocoon, berserk, invisible, angel
+// cocoon, berserk, slow, angel
 await tap('7'); await tap('6'); await tap('5'); await tap('9');
 await sleep(500);
 s = await snap();
-ok(['invinc', 'berserk', 'invis', 'angel'].every((p) => s.perksOn.includes(p)) && s.angel, `several perks at once (${s.perksOn})`);
+ok(['invinc', 'berserk', 'slow', 'angel'].every((p) => s.perksOn.includes(p)) && s.angel, `several perks at once (${s.perksOn})`);
 await page.screenshot({ path: 'tests/shots/v4-many.png' });
 
 // 4. freeze: a zombie you hit freezes

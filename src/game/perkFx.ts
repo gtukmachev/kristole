@@ -164,8 +164,15 @@ export function activationFx(scene: Phaser.Scene, id: PerkId, player: Player) {
     case 'berserk':
       scene.cameras.main.shake(500, 0.01);
       break;
-    case 'ghost':
-    case 'invis': {
+    case 'slow': {
+      // slow rings spreading over the arena
+      for (let i = 0; i < 3; i++) {
+        const c = scene.add.circle(cx, cy, 30, ACC.main, 0).setStrokeStyle(4, ACC.main, 0.6).setDepth(46);
+        scene.tweens.add({ targets: c, scale: 14, alpha: 0, delay: i * 220, duration: 1400, ease: 'Sine.Out', onComplete: () => c.destroy() });
+      }
+      break;
+    }
+    case 'ghost': {
       for (let i = 0; i < 10; i++) {
         const p = scene.add.circle(cx + Phaser.Math.Between(-30, 30), cy + Phaser.Math.Between(-50, 50), Phaser.Math.Between(12, 24), i % 2 ? ACC.soft : 0xffffff, 0.8).setDepth(46);
         scene.tweens.add({ targets: p, y: p.y - 60, scale: 2, alpha: 0, duration: 800 + i * 40, onComplete: () => p.destroy() });

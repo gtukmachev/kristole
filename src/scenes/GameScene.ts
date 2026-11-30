@@ -447,9 +447,10 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
         return ahead > 0 && ahead < (z.hurtbox().right - z.hurtbox().left) * 0.5 + 14 && o.state !== 'dying';
       });
     }
-    const invis = this.player.fx.invis;
+    // slow perk: zombies at half speed (not while they come in: the whole wave arrives, then is slow)
+    const slow = this.player.fx.slow ? 0.5 : 1;
     for (const z of [...this.zombies]) {
-      z.ignorePlayer = invis;
+      z.slow = slow;
       z.update(dt, this.player);
     }
     this.separatePlayer();
@@ -777,7 +778,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     const wasGhost = fx.ghost;
     Object.assign(fx, NO_PERKS, {
       sword: on('sword'), long: on('long'), spear: on('spear'), berserk: on('berserk'),
-      invinc: on('invinc'), ghost: on('ghost'), invis: on('invis'), freeze: on('freeze'),
+      invinc: on('invinc'), ghost: on('ghost'), slow: on('slow'), freeze: on('freeze'),
     });
     if (wasGhost && !fx.ghost) this.player.body.setAllowGravity(true);
     // angel: comes while the perk works, flies away after

@@ -6,7 +6,7 @@ import { INK } from './constants';
  * A perk is single-use: pressing its key spends one and it works for `durationMs`.
  * See plan/v4.md.
  */
-export type PerkId = 'sword' | 'freeze' | 'long' | 'spear' | 'invis' | 'berserk' | 'invinc' | 'ghost' | 'angel' | 'dawn';
+export type PerkId = 'sword' | 'freeze' | 'long' | 'spear' | 'slow' | 'berserk' | 'invinc' | 'ghost' | 'angel' | 'dawn';
 
 export interface PerkDef {
   id: PerkId;
@@ -29,7 +29,7 @@ export const PERKS: PerkDef[] = [
   { id: 'freeze', name: 'FREEZE', key: '2', durationMs: PERK_DEFAULT_DURATION, weight: 3, blurb: 'Zombies you hit freeze', info: "Every zombie you hit freezes to the ground for 1.5 s and can't attack." },
   { id: 'long', name: 'LONG SWORD', key: '3', durationMs: PERK_DEFAULT_DURATION, weight: 3, blurb: 'Longer weapon, bigger knockback', info: "Weapon 1.5× longer: reaches further, hits harder, throws zombies far back." },
   { id: 'spear', name: 'SPEAR', key: '4', durationMs: PERK_DEFAULT_DURATION, weight: 3, blurb: 'W / S throw spears that pierce', info: "W / S throw spears instead of swinging. A spear flies through every zombie in a row." },
-  { id: 'invis', name: 'INVISIBLE', key: '5', durationMs: PERK_DEFAULT_DURATION, weight: 3, blurb: 'Zombies can\'t see you', info: "Zombies stop looking for you and wander. One you hit swings back the way the hit came." },
+  { id: 'slow', name: 'SLOW', key: '5', durationMs: PERK_DEFAULT_DURATION, weight: 3, blurb: 'Zombies move at half speed', info: "Zombies walk, swing and strike twice as slowly. New ones still come in at full speed, then slow down too." },
   { id: 'berserk', name: 'BERSERK', key: '6', durationMs: PERK_DEFAULT_DURATION, weight: 2, blurb: 'Wild whirl, 5x faster hits', info: "You whirl your weapon both ways, 5× faster. Hits still hurt, but nothing stops the whirl." },
   { id: 'invinc', name: 'COCOON', key: '7', durationMs: PERK_DEFAULT_DURATION, weight: 2, blurb: 'Nothing can hurt you', info: "An unbreakable cocoon around you: nothing can hurt you." },
   { id: 'ghost', name: 'GHOST', key: '8', durationMs: PERK_DEFAULT_DURATION, weight: 2, blurb: 'Fly through walls and zombies', info: "Smaller, can't be hurt, flies (↑ / ↓) through ledges and zombies. Your hits do double damage." },
@@ -111,21 +111,16 @@ export function drawPerkIcon(g: G, id: PerkId, x: number, y: number, r: number, 
       L(-12, 14, -4, 14, 2, accent);
       break;
     }
-    case 'invis': {
-      // dashed eye
+    case 'slow': {
+      // an hourglass
       g.lineStyle(2.5 * s, ink, alpha);
-      for (let i = 0; i < 10; i++) {
-        if (i % 2) continue;
-        const a0 = Math.PI + (i / 10) * Math.PI, a1 = Math.PI + ((i + 1) / 10) * Math.PI;
-        g.beginPath();
-        g.arc(x, y + 8 * s, 15 * s, a0, a1, false);
-        g.strokePath();
-        g.beginPath();
-        g.arc(x, y - 8 * s, 15 * s, a0 - Math.PI, a1 - Math.PI, false);
-        g.strokePath();
-      }
+      g.lineBetween(x - 11 * s, y - 15 * s, x + 11 * s, y - 15 * s);
+      g.lineBetween(x - 11 * s, y + 15 * s, x + 11 * s, y + 15 * s);
+      g.lineBetween(x - 9 * s, y - 15 * s, x + 9 * s, y + 15 * s);
+      g.lineBetween(x + 9 * s, y - 15 * s, x - 9 * s, y + 15 * s);
       g.fillStyle(accent, alpha);
-      g.fillCircle(x, y, 4.5 * s);
+      g.fillTriangle(x - 6 * s, y - 11 * s, x + 6 * s, y - 11 * s, x, y - 2 * s);
+      g.fillTriangle(x, y + 5 * s, x - 7 * s, y + 13 * s, x + 7 * s, y + 13 * s);
       break;
     }
     case 'berserk': {
