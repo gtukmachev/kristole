@@ -28,6 +28,8 @@ interface Panel {
 /**
  * Scrolling list of panels, one per perk: icon + key, what it does, and a small live scene of the hero
  * fighting a zombie with that perk on. ↑ / ↓ move between panels; the chosen one plays its scene.
+ * Fingers: drag the list up and down (it keeps rolling a little), tap a panel to choose it;
+ * ▲ / ▼ at the edges show there is more (tap them to scroll a panel).
  */
 export class PerksScene extends Phaser.Scene {
   private from: 'menu' | 'pause' = 'menu';
@@ -35,6 +37,13 @@ export class PerksScene extends Phaser.Scene {
   private focus = 0;
   private list!: Phaser.GameObjects.Container;
   private t = 0;
+  /** How far the list is scrolled (px) and how fast it rolls after a flick (px/s). */
+  private scroll = 0;
+  private vel = 0;
+  private drag: { y0: number; s0: number; lastY: number; lastT: number; moved: boolean } | null = null;
+  /** The last touch was a drag, not a tap: don't choose the panel under it. */
+  private dragged = false;
+  private arrows: Phaser.GameObjects.Text[] = [];
 
   constructor() {
     super('Perks');
@@ -45,6 +54,10 @@ export class PerksScene extends Phaser.Scene {
     this.panels = [];
     this.focus = 0;
     this.t = 0;
+    this.scroll = 0;
+    this.vel = 0;
+    this.drag = null;
+    this.arrows = [];
   }
 
   create() {
@@ -83,7 +96,9 @@ export class PerksScene extends Phaser.Scene {
       const info = this.add.text(PANEL_X + 140, top + 66, p.info, { fontFamily: FONT_SLAB, fontSize: '20px', color: hex(INK), wordWrap: { width: 560 }, lineSpacing: 4 });
       const demo = this.add.graphics();
       const hit = this.add.zone(PANEL_X + PANEL_W / 2, top + PANEL_H / 2, PANEL_W, PANEL_H).setInteractive({ useHandCursor: true });
-      hit.on('pointerup', () => this.setFocus(i));
+      hit.on('pointerup', () => {
+        if (!this.dragged) this.setFocus(i);
+      });
       this.list.add([frame, icon, key, name, secs, info, demo, hit]);
       this.panels.push({ frame, demo, top });
       this.drawDemo(i, 1.3); // a still frame until the panel is chosen
@@ -96,6 +111,44 @@ export class PerksScene extends Phaser.Scene {
     if (!isTouch()) this.add.text(WIDTH / 2, HEIGHT - 30, '↑ ↓  choose     Esc  back', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '22px', color: hex(INK) }).setOrigin(0.5).setDepth(11);
     backButton(this, () => this.close(), false);
 
+    // ▲ / ▼: there is more above / below
+    this.arrows = [-1, 1].map((d) => {
+      const t = this.add.text(WIDTH - 34, d < 0 ? VIEW_TOP + 18 : VIEW_TOP + VIEW_H - 18, d < 0 ? '▲' : '▼', {
+        fontFamily: FONT_SLAB, fontSize: '30px', color: hex(INK),
+      }).setOrigin(0.5).setDepth(12).setPadding(14, 10, 14, 10).setInteractive({ useHandCursor: true });
+      t.on('pointerup', () => this.setFocus(this.focus + d));
+      return t;
+    });
+    // drag to scroll
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      this.dragged = false;
+      if (p.y < VIEW_TOP || p.y > VIEW_TOP + VIEW_H) return;
+      this.tweens.killTweensOf(this);
+      this.vel = 0;
+      this.drag = { y0: p.y, s0: this.scroll, lastY: p.y, lastT: this.time.now, moved: false };
+    });
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      const d = this.drag;
+      if (!d || !p.isDown) return;
+      if (!d.moved && Math.abs(p.y - d.y0) > 10) {
+        d.moved = true;
+        this.dragged = true; // set now: the panel's own pointerup fires before the scene's
+      }
+      if (!d.moved) return;
+      const now = this.time.now;
+      const dt = Math.max(1, now - d.lastT);
+      this.vel = (-(p.y - d.lastY) / dt) * 1000 * 0.6 + this.vel * 0.4;
+      d.lastY = p.y;
+      d.lastT = now;
+      this.setScroll(d.s0 - (p.y - d.y0));
+    });
+    this.input.on('pointerup', () => {
+      const d = this.drag;
+      this.drag = null;
+      if (!d) return;
+      if (!d.moved) this.vel = 0;
+    });
+
     const kb = this.input.keyboard!;
     kb.on('keydown-UP', () => this.setFocus(this.focus - 1));
     kb.on('keydown-DOWN', () => this.setFocus(this.focus + 1));
@@ -107,19 +160,41 @@ export class PerksScene extends Phaser.Scene {
     this.setFocus(0, true);
   }
 
-  private setFocus(i: number, instant = false) {
+  private setFocus(i: number, instant = false, noScroll = false) {
     const n = Phaser.Math.Clamp(i, 0, this.panels.length - 1);
     if (n !== this.focus && !instant) sfx.click();
     this.drawDemo(this.focus, 1.3);
     this.focus = n;
     this.t = 0;
     this.panels.forEach((p, k) => this.drawFrame(p, k === n));
+    if (noScroll) return;
     // keep the chosen panel in view (centred when possible)
-    const maxScroll = this.panels.length * STRIDE - (STRIDE - PANEL_H) - VIEW_H;
-    const target = Phaser.Math.Clamp(this.panels[n].top + PANEL_H / 2 - VIEW_H / 2, 0, Math.max(0, maxScroll));
-    this.tweens.killTweensOf(this.list);
-    if (instant) this.list.y = VIEW_TOP - target;
-    else this.tweens.add({ targets: this.list, y: VIEW_TOP - target, duration: 220, ease: 'Cubic.Out' });
+    const target = Phaser.Math.Clamp(this.panels[n].top + PANEL_H / 2 - VIEW_H / 2, 0, this.maxScroll());
+    this.tweens.killTweensOf(this);
+    this.vel = 0;
+    if (instant) this.setScroll(target);
+    else this.tweens.add({ targets: this, scroll: target, duration: 220, ease: 'Cubic.Out', onUpdate: () => this.setScroll(this.scroll) });
+  }
+
+  private maxScroll() {
+    return Math.max(0, this.panels.length * STRIDE - (STRIDE - PANEL_H) - VIEW_H);
+  }
+
+  private setScroll(v: number) {
+    this.scroll = Phaser.Math.Clamp(v, 0, this.maxScroll());
+    this.list.y = VIEW_TOP - this.scroll;
+    this.arrows[0]?.setAlpha(this.scroll > 4 ? 0.85 : 0);
+    this.arrows[1]?.setAlpha(this.scroll < this.maxScroll() - 4 ? 0.85 : 0);
+  }
+
+  /** After a drag: the panel nearest the middle of the view plays its scene. */
+  private focusMiddle() {
+    const mid = this.scroll + VIEW_H / 2;
+    let best = 0;
+    this.panels.forEach((p, i) => {
+      if (Math.abs(p.top + PANEL_H / 2 - mid) < Math.abs(this.panels[best].top + PANEL_H / 2 - mid)) best = i;
+    });
+    if (best !== this.focus) this.setFocus(best, true, true); // quietly: no click while rolling
   }
 
   private drawFrame(p: Panel, focused: boolean) {
@@ -149,7 +224,17 @@ export class PerksScene extends Phaser.Scene {
   }
 
   update(_t: number, dms: number) {
-    this.t += Math.min(dms, 50) / 1000;
+    const dt = Math.min(dms, 50) / 1000;
+    this.t += dt;
+    // a flick keeps the list rolling for a moment
+    if (!this.drag && Math.abs(this.vel) > 1) {
+      this.setScroll(this.scroll + this.vel * dt);
+      this.vel *= Math.pow(0.04, dt);
+      if (Math.abs(this.vel) < 30 || this.scroll <= 0 || this.scroll >= this.maxScroll()) {
+        this.vel = 0;
+        this.focusMiddle();
+      }
+    } else if (this.drag?.moved) this.focusMiddle();
     this.drawDemo(this.focus, this.t);
   }
 
