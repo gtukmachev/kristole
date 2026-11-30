@@ -15,4 +15,5 @@
 - [C-upgrades](C-upgrades/README.md) — прокачка и снаряжение.
 - [D-online](D-online/README.md) — игра онлайн (общие рекорды).
 - [E-events](E-events/README.md) — Events и Rewards.
+- [F-screens](F-screens/README.md) — экраны и меню на телефоне (звук, прокрутка перков, «назад» везде одинаково).
 - [Z-other](Z-other/README.md) — разное.
