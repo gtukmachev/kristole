@@ -4,6 +4,7 @@ import { SCHEMES, type SchemeId, currentScheme, schemeAvailable, setScheme, setS
 import { menuScene } from '../game/menuChoice';
 import { sfx } from '../game/sfx';
 import { handsSwapped, setHandsSwapped } from '../game/touch';
+import { SimpleControls } from '../game/SimpleControls';
 import { JoystickControls } from '../game/TouchControls';
 import type { PracticeScene } from './PracticeScene';
 
@@ -172,6 +173,8 @@ export class ControlsScene extends Phaser.Scene {
         t.setText(label());
         this.placeRow();
       });
+      const simple = (this.scene.get('Practice') as PracticeScene).touchControls;
+      if (simple instanceof SimpleControls) this.chip('Reset', () => simple.resetLines());
     }
     this.placeRow();
   }

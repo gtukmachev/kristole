@@ -515,6 +515,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       onPerk: (i) => this.perkPresses.push(i),
       onPause: () => this.openPause(),
       pauseAt: PAUSE_BTN,
+      inAir: () => !this.player.onGround,
     }, this.touchScheme);
   }
 

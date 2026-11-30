@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { FONT_SLAB, HEIGHT, INK, WIDTH, hex } from './constants';
-import { simpleSwing } from './controls';
+import { setSimpleLines, simpleLines, simpleSwing, type SimpleLines } from './controls';
 import { CSS_PX_PER_CM, blockLineY, fingerKind, isTap, swipeDir } from './gestures';
 import { TOP_BAR_Y, TouchInput, emptyTouch, type TouchHost, type TouchOptions, type TouchState } from './TouchInput';
 
@@ -12,7 +12,13 @@ import { TOP_BAR_Y, TouchInput, emptyTouch, type TouchHost, type TouchOptions, t
  *  - tap: swing (alternately up / down, or by height: upper half of the strip = up, lower = down);
  *  - press above the strip: block, while held.
  * One thumb walks, the other swipes or taps; either hand can do anything (it's symmetric).
+ * In the air a short touch only swings (it doesn't turn you); holding still steers.
+ * On the Controls screen the zone borders are dashed lines with a ▲▼ handle: drag them up and down
+ * (they push each other, so the zones keep their order).
  */
+
+const LINE_HANDLE_R = 30;
+const MIN_ZONE = 50;
 
 interface Finger {
   x0: number;
@@ -37,8 +43,13 @@ export class SimpleControls extends TouchInput {
   private ducked = false;
   private flash: { x: number; y: number; at: number } | null = null;
 
+  private lines: SimpleLines = simpleLines();
+  private editable: boolean;
+  private lineDrag: { id: number; which: 'block' | 'split' } | null = null;
+
   constructor(scene: Phaser.Scene, host: TouchHost, opts: TouchOptions = {}) {
     super(scene, host, opts);
+    this.editable = !!opts.editable;
   }
 
   override reset() {
@@ -49,6 +60,8 @@ export class SimpleControls extends TouchInput {
     this.flipDirUntil = 0;
     this.swings = [];
     this.ducked = false;
+    this.lineDrag = null;
+    this.lines = simpleLines();
   }
 
   /** Game units per centimetre of the real screen. */
@@ -57,20 +70,76 @@ export class SimpleControls extends TouchInput {
     return (CSS_PX_PER_CM * HEIGHT) / h;
   }
 
+  /** Control strip / block zone border (game y; above = block). */
   private blockLine() {
-    return blockLineY(this.scene.game.canvas.getBoundingClientRect().height || HEIGHT, HEIGHT, TOP_BAR_Y);
+    const v = this.lines.block ?? blockLineY(this.scene.game.canvas.getBoundingClientRect().height || HEIGHT, HEIGHT, TOP_BAR_Y);
+    return Phaser.Math.Clamp(v, TOP_BAR_Y + MIN_ZONE, HEIGHT - 2 * MIN_ZONE);
+  }
+
+  /** "By height": swing up above this line, swing down below. */
+  private splitLine() {
+    const b = this.blockLine();
+    const v = this.lines.split ?? b + (HEIGHT - b) / 2;
+    return Phaser.Math.Clamp(v, b + MIN_ZONE, HEIGHT - MIN_ZONE);
+  }
+
+  private showSplit() {
+    return simpleSwing() === 'height';
+  }
+
+  /** The ▲▼ handles of the zone lines (Controls screen). */
+  private handles() {
+    const hx = WIDTH / 2;
+    const out: { which: 'block' | 'split'; x: number; y: number }[] = [{ which: 'block', x: hx, y: this.blockLine() }];
+    if (this.showSplit()) out.push({ which: 'split', x: hx + 2 * LINE_HANDLE_R + 24, y: this.splitLine() }); // side by side: two close lines keep both handles reachable
+    return out;
+  }
+
+  /** Move a line; it pushes the other one so the zones keep their order. */
+  private moveLine(which: 'block' | 'split', y: number) {
+    let b = this.blockLine();
+    let sp = this.splitLine();
+    if (which === 'block') {
+      b = Phaser.Math.Clamp(y, TOP_BAR_Y + MIN_ZONE, HEIGHT - 2 * MIN_ZONE);
+      sp = Math.max(sp, b + MIN_ZONE);
+    } else {
+      sp = Phaser.Math.Clamp(y, TOP_BAR_Y + 2 * MIN_ZONE, HEIGHT - MIN_ZONE);
+      b = Math.min(b, sp - MIN_ZONE);
+    }
+    this.lines = { block: b, split: this.showSplit() || this.lines.split !== null ? sp : null };
+  }
+
+  /** Back to the default zones. */
+  resetLines() {
+    setSimpleLines(null);
+    this.lines = simpleLines();
   }
 
   private now() {
     return this.scene.time.now;
   }
 
+  protected override acceptsMouse() {
+    return this.editable;
+  }
+
   protected onDown(id: number, { x, y }: { x: number; y: number }) {
+    if (this.editable) {
+      const h = this.handles().find((p) => Math.hypot(x - p.x, y - p.y) < LINE_HANDLE_R + 10);
+      if (h) {
+        this.lineDrag = { id, which: h.which };
+        return;
+      }
+    }
     const kind = y < this.blockLine() ? 'block' : 'pending';
     this.fingers.set(id, { x0: x, y0: y, x, y, t0: this.now(), kind });
   }
 
   protected onMove(id: number, { x, y }: { x: number; y: number }) {
+    if (this.lineDrag?.id === id) {
+      this.moveLine(this.lineDrag.which, y);
+      return;
+    }
     const f = this.fingers.get(id);
     if (!f) return;
     f.x = x;
@@ -79,6 +148,11 @@ export class SimpleControls extends TouchInput {
   }
 
   protected onUp(id: number) {
+    if (this.lineDrag?.id === id) {
+      this.lineDrag = null;
+      setSimpleLines(this.lines);
+      return;
+    }
     const f = this.fingers.get(id);
     this.fingers.delete(id);
     if (!f || f.kind !== 'pending') return;
@@ -117,7 +191,9 @@ export class SimpleControls extends TouchInput {
       return l === r ? 0 : l ? -1 : 1;
     };
     const held = [...this.fingers.values()].some((f) => f.kind === 'hold');
-    return held ? side('hold') : side('pending');
+    // in the air a short touch doesn't steer (it's a swing): only a finger held still does
+    if (held || this.host.inAir?.()) return side('hold');
+    return side('pending');
   }
 
   private swipe(dir: ReturnType<typeof swipeDir>) {
@@ -139,8 +215,7 @@ export class SimpleControls extends TouchInput {
   private tap(f: Finger) {
     let high: boolean;
     if (simpleSwing() === 'height') {
-      const line = this.blockLine();
-      high = f.y0 < line + (HEIGHT - line) / 2;
+      high = f.y0 < this.splitLine();
     } else {
       high = this.nextHigh;
       this.nextHigh = !this.nextHigh;
@@ -184,28 +259,52 @@ export class SimpleControls extends TouchInput {
     g.clear();
     const line = this.blockLine();
     const blocking = [...this.fingers.values()].some((f) => f.kind === 'block');
+    const lx = WIDTH / 2 - 300; // zone names, left of the handles
     // block zone: a faint band above the control strip
     g.fillStyle(INK, blocking ? 0.16 : 0.05);
     g.fillRect(0, TOP_BAR_Y, WIDTH, line - TOP_BAR_Y);
-    g.lineStyle(2, INK, 0.25);
-    g.lineBetween(0, line, WIDTH, line);
-    this.label('BLOCK', WIDTH / 2, (TOP_BAR_Y + line) / 2, blocking ? 0.7 : 0.35);
-    if (simpleSwing() === 'height') {
-      const mid = line + (HEIGHT - line) / 2;
-      for (let x = 0; x < WIDTH; x += 28) g.lineBetween(x, mid, x + 14, mid);
-      this.label('tap: swing up', WIDTH / 2, line + 26, 0.35);
-      this.label('tap: swing down', WIDTH / 2, HEIGHT - 26, 0.35);
-    }
+    this.dashed(line, this.editable ? 0.55 : 0.25);
+    this.label('BLOCK', lx, (TOP_BAR_Y + line) / 2, blocking ? 0.7 : 0.35);
+    if (this.showSplit()) {
+      const mid = this.splitLine();
+      this.dashed(mid, this.editable ? 0.55 : 0.25);
+      this.label('tap: swing up', lx, (line + mid) / 2, 0.35);
+      this.label('tap: swing down', lx, (mid + HEIGHT) / 2, 0.35);
+    } else this.hideLabel('tap: swing up').hideLabel('tap: swing down');
     // walking sides
     const walk = this.walkDir();
     this.label('◀ hold', 70, HEIGHT - 26, walk < 0 ? 0.8 : 0.3);
     this.label('hold ▶', WIDTH - 70, HEIGHT - 26, walk > 0 ? 0.8 : 0.3);
+    // the lines' handles: round, with ▲▼ like lift buttons
+    if (this.editable) {
+      for (const h of this.handles()) {
+        const lit = this.lineDrag?.which === h.which;
+        g.fillStyle(lit ? INK : 0xffffff, 0.95);
+        g.fillCircle(h.x, h.y, LINE_HANDLE_R);
+        g.lineStyle(3, INK, 1);
+        g.strokeCircle(h.x, h.y, LINE_HANDLE_R);
+        g.fillStyle(lit ? 0xffffff : INK, 1);
+        g.fillTriangle(h.x, h.y - 20, h.x - 9, h.y - 6, h.x + 9, h.y - 6);
+        g.fillTriangle(h.x, h.y + 20, h.x - 9, h.y + 6, h.x + 9, h.y + 6);
+      }
+    }
     // a ring where a tap landed
     const fl = this.flash;
     if (fl && this.now() - fl.at < 160) {
       g.lineStyle(5, INK, 0.5 * (1 - (this.now() - fl.at) / 160));
       g.strokeCircle(fl.x, fl.y, 34);
     }
+  }
+
+  private dashed(y: number, alpha: number) {
+    const g = this.g;
+    g.lineStyle(3, INK, alpha);
+    for (let x = 0; x < WIDTH; x += 28) g.lineBetween(x, y, x + 14, y);
+  }
+
+  private hideLabel(s: string) {
+    this.labels.get(s)?.setVisible(false);
+    return this;
   }
 
   private labels = new Map<string, Phaser.GameObjects.Text>();

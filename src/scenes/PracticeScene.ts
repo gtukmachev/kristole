@@ -110,7 +110,7 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     this.keys = addGameKeys(this);
     // drawn on a computer too (to see how it looks); only fingers move it
     {
-      this.touch = createTouch(this, { perkSlot: () => ({ x: -999, y: -999 }), perkSlots: 0, onPerk: () => {}, onPause: () => {}, pauseAt: null }, this.scheme, { inWorld: true, editable: true });
+      this.touch = createTouch(this, { perkSlot: () => ({ x: -999, y: -999 }), perkSlots: 0, onPerk: () => {}, onPause: () => {}, pauseAt: null, inAir: () => !!this.player && !this.player.onGround }, this.scheme, { inWorld: true, editable: true });
     }
     this.slideIn();
     (window as unknown as { __practice?: PracticeScene }).__practice = this;

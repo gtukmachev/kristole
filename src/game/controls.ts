@@ -153,3 +153,33 @@ export function setJoyLayout(id: SchemeId, l: JoyLayout | null) {
     }
   }
 }
+
+/**
+ * Simple scheme: where its zones end (game y), dragged on the Controls screen. null = the default
+ * (block line from the screen's real size; the up / down swings split halfway).
+ */
+export interface SimpleLines {
+  block: number | null;
+  split: number | null;
+}
+const LINES_KEY = 'kristole.simpleLines';
+
+export function simpleLines(): SimpleLines {
+  try {
+    const v = JSON.parse(get(LINES_KEY) ?? 'null') as Partial<SimpleLines> | null;
+    return { block: typeof v?.block === 'number' ? v.block : null, split: typeof v?.split === 'number' ? v.split : null };
+  } catch {
+    return { block: null, split: null };
+  }
+}
+
+export function setSimpleLines(v: SimpleLines | null) {
+  if (v) set(LINES_KEY, JSON.stringify(v));
+  else {
+    try {
+      window.localStorage.removeItem(LINES_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+}

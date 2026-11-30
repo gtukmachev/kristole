@@ -16,6 +16,8 @@ export interface TouchHost {
   onPause(): void;
   /** Pause button centre (screen space); null = no pause button. */
   pauseAt: { x: number; y: number } | null;
+  /** The hero is in the air (Simple: a short touch then doesn't steer). */
+  inAir?(): boolean;
 }
 
 export interface TouchState {
