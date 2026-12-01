@@ -31,6 +31,7 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
   private from = 0;
   private player?: Player;
   private dummy?: Dummy;
+  private energyG?: Phaser.GameObjects.Graphics;
   private keys!: GameKeys;
   private touch?: TouchInput;
   private bloodR!: Phaser.GameObjects.Particles.ParticleEmitter;
@@ -52,6 +53,7 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     this.from = data.from ?? 0;
     this.player = undefined;
     this.dummy = undefined;
+    this.energyG = undefined;
     this.touch = undefined;
     this.sliding = false;
   }
@@ -72,6 +74,7 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     g.fillRect(0, GROUND_Y + 4, WIDTH, HEIGHT - GROUND_Y);
     if (this.scheme === 'keyboard') this.drawKeys(live);
     if (this.scheme === 'simple') this.drawSimpleHints();
+    if (this.scheme === 'joy1' || this.scheme === 'joy2') this.drawJoyHints(this.scheme);
     if (!live) {
       // a phone: the keyboard is only shown, there is nothing to try
       this.add.text(WIDTH / 2, 520, 'For computers', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '40px', color: hex(INK_SOFT) }).setOrigin(0.5);
@@ -149,6 +152,7 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     const weapon = storage.getWeapon() ?? 'sword';
     const stand = pose({ lean: 0.06, fThigh: 0.16, fShin: 0.04, bThigh: -0.18, bShin: -0.06, fUpper: 0.55, fFore: 1.45, bUpper: -0.25, bFore: 0.35, weapon: 2.55 });
     const tuck = pose({ lean: 0.6, head: 0.3, fThigh: 2.0, fShin: 0.3, bThigh: 1.7, bShin: 0.0, fUpper: 1.2, fFore: 2.4, bUpper: 0.8, bFore: 2.2, weapon: 2.4 });
+    const dashP = pose({ lean: 0.55, head: -0.25, fThigh: 1.15, fShin: -0.2, bThigh: -0.75, bShin: -0.55, fUpper: 1.25, fFore: 1.6, bUpper: -1.3, bFore: -0.9, weapon: 2.0 });
     const swing = pose({ lean: -0.12, fThigh: 0.35, fShin: 0.05, bThigh: -0.3, bShin: -0.1, fUpper: 2.6, fFore: 2.85, bUpper: -0.9, bFore: -0.6, weapon: 3.0 });
     const fig = (x: number, y: number, dir: number, p: ReturnType<typeof pose>, rot = 0) =>
       drawFigure(g, x, y, dir, 0.6, { ...p, rot }, { kind: 'player', weapon, ink: c, alpha: a });
@@ -202,6 +206,28 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     label(260, 272, 'swipe up-right: flip');
     label(WIDTH - 260, 272, 'swipe up-left: flip');
     label(tx, 272, 'tap: swing');
+    // v10: swipe sideways → dash (a thumb in the middle, an arrow each way, the hero sliding off with speed lines)
+    const dy = 238;
+    thumb(tx, dy - 14);
+    arrow(tx - 26, dy - 20, tx - 110, dy - 20);
+    arrow(tx + 26, dy - 20, tx + 110, dy - 20);
+    for (const d of [-1, 1]) {
+      const fx = tx + d * 190;
+      fig(fx, dy + 16, d, dashP);
+      g.lineStyle(3, c, a * 0.8);
+      for (let i = 0; i < 3; i++) g.lineBetween(fx - d * (34 + i * 6), dy - 30 + i * 14, fx - d * (70 + i * 10), dy - 30 + i * 14);
+    }
+    label(tx, 158, 'swipe left / right: dash');
+  }
+
+  /** Joysticks: how to flip and dash with the stick, written on the wall. */
+  private drawJoyHints(id: 'joy1' | 'joy2') {
+    const c = 0x8a7f72;
+    const t = id === 'joy1'
+      ? 'stick up: jump · ease off and up again in the air: flip\nstick to a side: walk · ease off and push again: dash'
+      : 'stick up: jump · on up into the outer ring: flip\nstick to a side: walk · on into the outer ring: dash';
+    this.add.text(WIDTH / 2, 215, t, { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '20px', color: hex(c), align: 'center', lineSpacing: 6 })
+      .setOrigin(0.5, 0).setAlpha(0.85).setDepth(1);
   }
 
   /** The keys and what they do, on the wall behind the ground. */
@@ -223,7 +249,7 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     key(ax, ay, '↓');
     key(ax + 60, ay, '→');
     key(ax, ay + 70, 'Space', 170);
-    note(ax, ay + 108, '← → walk · ↑ / Space jump\n↑ again in the air = flip · ↓ duck');
+    note(ax, ay + 108, '← → walk · double-tap = dash\n↑ / Space jump · ↑ again in the air = flip\n↓ duck');
     // fighting: W S A D
     const wx = 640, wy = 250;
     key(wx, wy - 60, 'W');
@@ -254,6 +280,28 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     }
     p.update(dt, input);
     this.dummy?.update(dt, p.x);
+    this.drawEnergy(p);
+  }
+
+  /** Dash energy (v10): small cells over the hero's head, only while it isn't full. */
+  private drawEnergy(p: Player) {
+    const g = (this.energyG ??= this.add.graphics().setDepth(40));
+    g.clear();
+    if (p.energy >= p.maxEnergy) return;
+    const cells = Math.round(p.maxEnergy / p.dashCost);
+    const cw = 26, gap = 4, h = 6;
+    const x0 = p.x - (cells * cw + (cells - 1) * gap) / 2;
+    const y = p.hurtbox().top - 22;
+    for (let i = 0; i < cells; i++) {
+      const x = x0 + i * (cw + gap);
+      const f = Phaser.Math.Clamp((p.energy - i * p.dashCost) / p.dashCost, 0, 1);
+      g.fillStyle(0xffffff, 1);
+      g.fillRect(x, y, cw, h);
+      g.fillStyle(f >= 1 ? ACC.main : 0x999999, 1);
+      g.fillRect(x, y, cw * f, h);
+      g.lineStyle(2, INK, 1);
+      g.strokeRect(x, y, cw, h);
+    }
   }
 
   // ---- PlayerHost
