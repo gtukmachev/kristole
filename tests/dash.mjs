@@ -44,12 +44,12 @@ try {
   let b = await state();
   ok(mid.dashing && b.x - a.x > 180, `double-tap → dashes right (moved ${Math.round(b.x - a.x)} px)`);
   ok(Math.abs(a.energy - mid.energy - 50) < 3, `a dash takes one cell (${Math.round(a.energy)} → ${Math.round(mid.energy)})`);
-  await dash('ArrowLeft');
+  for (let i = 0; i < 3; i++) { await dash(i % 2 ? 'ArrowRight' : 'ArrowLeft'); await sleep(320); }
+  const fourth = await state();
+  ok(fourth.energy < 50, `four dashes in a row use the whole bar (energy ${Math.round(a.energy)} → ${Math.round(fourth.energy)})`);
+  await dash('ArrowRight');
   await sleep(40);
-  await dash('ArrowLeft');
-  await sleep(40);
-  const third = await state();
-  ok(third.energy < 50, `two dashes in a row use the bar (energy ${Math.round(third.energy)})`);
+  ok(!(await state()).dashing, 'a fifth one right away: no energy, no dash');
   // 2. through two medium zombies
   await setup([['medium', 420], ['medium', 470]]);
   a = await state();

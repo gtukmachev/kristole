@@ -778,6 +778,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       if (!p.dead && h.x > hb.left - 24 && h.x < hb.right + 24 && h.y > hb.top - 24 && h.y < hb.bottom + 10) {
         const amount = 25;
         p.heal(amount, true);
+        p.energy = p.maxEnergy; // v10: a heart also fills the dash energy at once
         sfx.heal();
         this.popText(h.x, h.y - 20, `+${amount} ♥`);
         h.destroy();

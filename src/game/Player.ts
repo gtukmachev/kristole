@@ -117,7 +117,7 @@ const FLIP_TIME = 0.5;
 
 /**
  * Dash (v10): a fast low slide sideways that rams through zombies. Energy: one dash takes one cell
- * (DASH_COST), the bar has two by default (later upgrades raise maxEnergy). Every zombie it pushes through
+ * (DASH_COST), the bar has four by default (later upgrades raise maxEnergy). Every zombie it pushes through
  * eats from the dash's charge (stronger zombies more); charge gone = the dash stops, stuck in the crowd.
  */
 const DASH_COST = 50;
@@ -186,8 +186,8 @@ export class Player {
   private flipT = 0;
   private flipUsed = false;
   /** Dash energy (v10): the HUD bar under the shield, in cells of `dashCost`. */
-  maxEnergy = 2 * DASH_COST;
-  energy = 2 * DASH_COST;
+  maxEnergy = 4 * DASH_COST;
+  energy = 4 * DASH_COST;
   readonly dashCost = DASH_COST;
   private lastDashAt = -9;
   private dash: { dir: number; t: number; charge: number; rammed: Set<unknown>; ramming: boolean; air: boolean } | null = null;
