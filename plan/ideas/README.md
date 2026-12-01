@@ -17,4 +17,5 @@
 - [E-events](E-events/README.md) — Events и Rewards.
 - [F-screens](F-screens/README.md) — экраны и меню на телефоне (звук, прокрутка перков, «назад» везде одинаково).
 - [G-backend](G-backend/README.md) — свой бэкенд: Cloudflare Workers + D1, вход, игроки на сервере, таблица лидеров.
+- [H-upgrades-2](H-upgrades-2/README.md) — прокачка 2.0: новый взгляд на прокачку (старые идеи — в C-upgrades).
 - [Z-other](Z-other/README.md) — разное.
