@@ -252,7 +252,7 @@ export class AvatarScene extends Phaser.Scene {
     const g = this.preview;
     g.clear();
     const b = Math.sin(this.t * 3) * 0.04;
-    drawFigure(g, 190, 510, 1, 2.1, { ...PREVIEW_POSE, lean: PREVIEW_POSE.lean + b, weapon: PREVIEW_POSE.weapon + b * 2 }, {
+    drawFigure(g, 175, 510, 1, 1.65, { ...PREVIEW_POSE, lean: PREVIEW_POSE.lean + b, weapon: PREVIEW_POSE.weapon + b * 2 }, {
       kind: 'player',
       weapon: storage.getWeapon() ?? 'sword',
       headgear: this.profile.headgear,
