@@ -16,4 +16,5 @@
 - [D-online](D-online/README.md) — игра онлайн (общие рекорды).
 - [E-events](E-events/README.md) — Events и Rewards.
 - [F-screens](F-screens/README.md) — экраны и меню на телефоне (звук, прокрутка перков, «назад» везде одинаково).
+- [G-backend](G-backend/README.md) — свой бэкенд: Cloudflare Workers + D1, вход, игроки на сервере, таблица лидеров.
 - [Z-other](Z-other/README.md) — разное.
