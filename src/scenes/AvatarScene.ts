@@ -5,7 +5,7 @@ import { FONT_IMPACT, FONT_SLAB, MENU_ORANGE, MENU_PALE, MENU_WHITE, MENU_YELLOW
 import { drawFigure, pose } from '../game/figure';
 import { sfx } from '../game/sfx';
 import { storage, type Headgear, type Profile } from '../game/storage';
-import { GridNav, backButton, buttonItem, makeButton, pointsBadge, type Button } from '../game/ui';
+import { GridNav, backButton, buttonItem, makeButton, pointsBadge, shake, type Button } from '../game/ui';
 import { HERO_STATS, heroCap, levelOf, type HeroStat } from '../game/upgrades';
 
 export interface AvatarSceneData {
@@ -79,7 +79,11 @@ export class AvatarScene extends Phaser.Scene {
     label(212, 'HEADGEAR');
     this.gearText = this.add.text(400, 234, '', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '38px', color: hex(MENU_YELLOW) });
 
-    const nameBtn = makeButton(this, { x: 1110, y: 172, w: 190, h: 56, label: 'Rename', fontSize: 26, onClick: () => this.toggleEdit() });
+    // a new name switches player: only from the main menu, not in the middle of a run (pause / camp)
+    const nameBtn = makeButton(this, {
+      x: 1110, y: 172, w: 190, h: 56, label: 'Rename', fontSize: 26, enabled: this.from === 'menu', onClick: () => this.toggleEdit(),
+      onDisabled: () => this.showNote('Rename in the main menu (a new name = a new player)'),
+    });
     const gearBtn = makeButton(this, { x: 1110, y: 256, w: 190, h: 56, label: '◀  ▶', fontSize: 26, onClick: () => this.cycleGear(1) });
 
     // v11: hero upgrades — one point per press, points can't be taken back
@@ -118,6 +122,7 @@ export class AvatarScene extends Phaser.Scene {
   }
 
   private toggleEdit() {
+    if (this.from !== 'menu') return;
     // phone: a tap on "Rename" first blurs the text field (that ends the edit) — don't start a new one
     if (!this.editingName && performance.now() - this.editEndedAt < 500) return;
     if (this.editingName) this.editEndedAt = performance.now();
@@ -179,8 +184,12 @@ export class AvatarScene extends Phaser.Scene {
   }
 
   private showSwitch(known: boolean) {
+    this.showNote(known ? 'Welcome back! Your progress is loaded.' : 'New player — a fresh start!');
+  }
+
+  private showNote(text: string) {
     this.switchText?.destroy();
-    this.switchText = this.add.text(640, 196, known ? 'Welcome back! Your progress is loaded.' : 'New player — a fresh start!', {
+    this.switchText = this.add.text(640, 196, text, {
       fontFamily: FONT_SLAB, fontSize: '16px', color: hex(MENU_PALE),
     });
   }
@@ -222,9 +231,11 @@ export class AvatarScene extends Phaser.Scene {
   private spend(stat: HeroStat, btn: Button) {
     if (!storage.spend({ hero: stat })) {
       sfx.denied();
-      this.tweens.add({ targets: btn.container, x: btn.container.x + 8, duration: 40, yoyo: true, repeat: 2 });
+      shake(this, btn.container);
       return;
     }
+    this.tweens.killTweensOf(btn.container);
+    btn.container.setScale(1);
     this.tweens.add({ targets: btn.container, scale: 1.12, duration: 80, yoyo: true });
     this.refresh();
   }

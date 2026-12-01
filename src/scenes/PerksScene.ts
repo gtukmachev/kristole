@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { backButton, makeButton, pointsBadge } from '../game/ui';
+import { backButton, makeButton, pointsBadge, shake } from '../game/ui';
 import { storage } from '../game/storage';
 import { PERK_STAT_MAX, perkBoost, type PerkStat } from '../game/upgrades';
 import { isTouch, hint as keyHint } from '../game/touch';
@@ -114,7 +114,9 @@ export class PerksScene extends Phaser.Scene {
         const b = makeButton(this, {
           x: bx, y: by, w: 210, h: 44, label: stat === 'time' ? '+1  TIME' : '+1  POWER', fontSize: 20, color: INK, border: INK,
           onClick: () => {
-            if (!this.dragged) this.spend(i, stat, b.container);
+            // a button scrolled under the header / footer is hidden but still there: only taps inside the view count
+            const py = this.input.activePointer.y;
+            if (!this.dragged && py >= VIEW_TOP && py <= VIEW_TOP + VIEW_H) this.spend(i, stat, b.container);
           },
         });
         const t = this.add.text(bx, by + 24, '', { fontFamily: FONT_SLAB, fontSize: '13px', color: hex(INK_SOFT) }).setOrigin(0.5, 0);
@@ -187,10 +189,14 @@ export class PerksScene extends Phaser.Scene {
     kb.on('keydown-S', () => this.setFocus(this.focus + 1));
     kb.on('keydown-ESC', () => this.close());
     // v11: ← = +1 duration, → = +1 power on the chosen perk
-    kb.on('keydown-LEFT', () => this.spend(this.focus, 'time'));
-    kb.on('keydown-RIGHT', () => this.spend(this.focus, 'power'));
-    kb.on('keydown-A', () => this.spend(this.focus, 'time'));
-    kb.on('keydown-D', () => this.spend(this.focus, 'power'));
+    // (a held key repeats: only the first press spends — points can't be taken back)
+    const once = (stat: PerkStat) => (e: KeyboardEvent) => {
+      if (!e.repeat) this.spend(this.focus, stat);
+    };
+    kb.on('keydown-LEFT', once('time'));
+    kb.on('keydown-RIGHT', once('power'));
+    kb.on('keydown-A', once('time'));
+    kb.on('keydown-D', once('power'));
     kb.on('keydown-BACKSPACE', () => this.close());
     this.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => this.setFocus(this.focus + Math.sign(dy)));
     this.setFocus(0, true);
@@ -278,11 +284,15 @@ export class PerksScene extends Phaser.Scene {
   private spend(i: number, stat: PerkStat, target?: Phaser.GameObjects.Container) {
     if (!storage.spend({ perk: PERKS[i].id, stat })) {
       sfx.denied();
-      if (target) this.tweens.add({ targets: target, x: target.x + 8, duration: 40, yoyo: true, repeat: 2 });
+      if (target) shake(this, target);
       return;
     }
-    sfx.click();
-    if (target) this.tweens.add({ targets: target, scale: 1.1, duration: 80, yoyo: true });
+    if (!target) sfx.click(); // a button plays its own click
+    if (target) {
+      this.tweens.killTweensOf(target);
+      target.setScale(1);
+      this.tweens.add({ targets: target, scale: 1.1, duration: 80, yoyo: true });
+    }
     if (i !== this.focus) this.setFocus(i);
     this.refreshUps();
   }

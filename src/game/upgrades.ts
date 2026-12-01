@@ -28,7 +28,16 @@ export interface LevelInfo {
   need: number;
 }
 
+let memo: { xp: number; info: LevelInfo } | null = null;
+/** Player level from total XP (the last answer is kept: the HUD asks every frame). */
 export function levelOf(totalXp: number): LevelInfo {
+  if (memo && memo.xp === totalXp) return memo.info;
+  const info = computeLevel(totalXp);
+  memo = { xp: totalXp, info };
+  return info;
+}
+
+function computeLevel(totalXp: number): LevelInfo {
   let level = 1;
   let left = Math.max(0, Math.floor(totalXp));
   while (level < MAX_LEVEL) {

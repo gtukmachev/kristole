@@ -634,6 +634,8 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     this.up = storage.getUpgrades();
     p.applyUpgrades(this.up);
     p.hp = Math.max(1, hp + (p.maxHp - maxHp));
+    // "Restart level" starts with the new health too
+    this.startHp += Math.max(0, p.maxHp - maxHp);
     p.energy = Math.min(p.maxEnergy, energy);
     for (const pd of PERKS) p.pow[pd.id] = perkBoost(this.up, pd.id).power;
     this.drawCampButton();
@@ -906,7 +908,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     // v11: angel power brings more angels: a 2nd at 15 points, a 3rd at 30
     const angelPts = this.up.perks.angel?.power ?? 0;
     const nAngels = on('angel') ? 1 + (angelPts >= 15 ? 1 : 0) + (angelPts >= 30 ? 1 : 0) : 0;
-    while (this.angels.length < nAngels) this.angels.push(new Angel(this, this.player.x + (this.angels.length - 1) * 60));
+    while (this.angels.length < nAngels) this.angels.push(new Angel(this, this.player.x + this.angels.length * 60));
     this.angels.forEach((a, k) => (k < nAngels ? a.stay() : a.leave()));
     // cocoon: blows up when it ends, hitting the zombies around
     if (this.cocoonOn && !on('invinc') && !this.player.dead) this.cocoonBlast();
