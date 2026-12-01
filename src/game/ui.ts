@@ -206,3 +206,32 @@ export function drawSpeaker(g: Phaser.GameObjects.Graphics, x: number, y: number
     g.strokePath();
   }
 }
+
+/**
+ * v11: the circle with the free upgrade points, top right (Avatar and Perks screens).
+ * Returns a function that redraws it with the current number.
+ */
+export function pointsBadge(scene: Phaser.Scene, x: number, y: number, dark: boolean, get: () => number) {
+  const g = scene.add.graphics().setDepth(30);
+  const n = scene.add.text(x, y - 2, '', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '34px', color: '#ffffff' }).setOrigin(0.5).setDepth(31);
+  scene.add
+    .text(x, y + 48, 'POINTS', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '14px', color: dark ? hex(MENU_PALE) : hex(INK) })
+    .setOrigin(0.5)
+    .setDepth(31);
+  let last = -1;
+  const draw = () => {
+    const v = get();
+    if (v === last) return;
+    const grew = v > last && last >= 0;
+    last = v;
+    g.clear();
+    g.fillStyle(v > 0 ? MENU_ORANGE : 0x777777, 1);
+    g.fillCircle(x, y, 34);
+    g.lineStyle(4, dark ? MENU_WHITE : INK, 1);
+    g.strokeCircle(x, y, 34);
+    n.setText(String(v));
+    if (grew) scene.tweens.add({ targets: n, scale: 1.3, duration: 90, yoyo: true });
+  };
+  draw();
+  return draw;
+}

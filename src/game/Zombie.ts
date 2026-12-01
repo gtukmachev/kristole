@@ -67,7 +67,7 @@ export class Zombie {
   private lungeCooldown = 1 + Math.random() * 2;
   /** Freeze perk: stuck to the ground until this time. */
   private frozenUntil = 0;
-  /** Slow perk: 0.5 = moves, swings and strikes at half speed (not while coming in). */
+  /** Slow perk: speed factor, e.g. 1/1.5 (v11: lower with power); not while coming in. */
   slow = 1;
   /** Dawn perk: crumbles to dust instead of falling dead. */
   ash = false;
@@ -186,6 +186,15 @@ export class Zombie {
       this.poiseUntil = this.time + 0.3 + 0.7;
       this.body.setVelocityX(dirX * knockback / (this.def.heavy ? 2 : 1));
     }
+    return false;
+  }
+
+  /** v11 freeze: a frozen zombie flashes and loses health, without being knocked out of the freeze. */
+  frostBite(dmg: number): boolean {
+    if (!this.alive) return false;
+    this.flashUntil = this.time + 0.18;
+    if (this.hp - dmg <= 0) return this.takeHit(dmg, 'low', 0, 0);
+    this.hp -= dmg;
     return false;
   }
 

@@ -6,6 +6,9 @@
  * writes update the copy and are sent to IndexedDB in the background.
  * Without IndexedDB (old browser, blocked storage) the copy is kept in localStorage instead.
  */
+import { type Upgrades, type HeroStat, type PerkStat, sanitize, spentPoints, earnedPoints, levelOf, heroCap, PERK_STAT_MAX } from './upgrades';
+import type { PerkId } from './perks';
+
 export type Headgear = 'none' | 'headband' | 'hood' | 'hat';
 export type WeaponId = 'sword' | 'axe';
 
@@ -44,6 +47,9 @@ export interface PlayerSave {
   resume?: Record<number, number>;
   /** The weapon the player picked (none yet = ask before the first fight). */
   weapon?: WeaponId | null;
+  /** v11: total experience, and the points spent on upgrades. */
+  xp?: number;
+  up?: Upgrades;
 }
 
 // v1..v6 keys (localStorage), migrated once.
@@ -132,6 +138,9 @@ function mergePlayer(older: PlayerSave | undefined, newer: PlayerSave): PlayerSa
     unlockedChapter: Math.max(older.unlockedChapter, newer.unlockedChapter),
     resume: { ...(older.resume ?? {}), ...(newer.resume ?? {}) },
     weapon: newer.weapon ?? older.weapon ?? null,
+    xp: Math.max(older.xp ?? 0, newer.xp ?? 0),
+    // points are only ever added: the copy with more spent is the newer one
+    up: spentPoints(sanitize(older.up)) > spentPoints(sanitize(newer.up)) ? older.up : newer.up,
   };
 }
 
@@ -142,7 +151,9 @@ function mergeBoard(a: ScoreEntry[], b: ScoreEntry[]) {
   return [...seen.values()].sort((x, y) => y.score - x.score).slice(0, 10);
 }
 
-const plain = (p: PlayerSave): PlayerSave => ({ ...p, at: p.at ? { ...p.at } : null, resume: { ...(p.resume ?? {}) } });
+const plain = (p: PlayerSave): PlayerSave => ({
+  ...p, at: p.at ? { ...p.at } : null, resume: { ...(p.resume ?? {}) }, up: p.up ? JSON.parse(JSON.stringify(p.up)) : undefined,
+});
 
 /** Runs a read-modify-write in one transaction; any failure keeps a local copy instead. */
 function write(store: 'players' | 'meta', fn: (os: IDBObjectStore) => void) {
@@ -325,6 +336,46 @@ export const storage = {
     if (p.weapon === id) return;
     p.weapon = id;
     putPlayer(p);
+  },
+
+  // ---- v11: experience and upgrades ----
+  getXp(): number {
+    return current().xp ?? 0;
+  },
+  /** Adds experience; returns the player level before and after. */
+  addXp(n: number): { from: number; to: number } {
+    const p = current();
+    const from = levelOf(p.xp ?? 0).level;
+    if (n > 0) {
+      p.xp = (p.xp ?? 0) + Math.round(n);
+      putPlayer(p);
+    }
+    return { from, to: levelOf(p.xp ?? 0).level };
+  },
+  getUpgrades(): Upgrades {
+    return sanitize(current().up);
+  },
+  /** Points not spent yet. */
+  freePoints(): number {
+    const p = current();
+    return Math.max(0, earnedPoints(levelOf(p.xp ?? 0).level) - spentPoints(sanitize(p.up)));
+  },
+  /** Spends one point on a hero stat or a perk stat. False = no free points or that stat is full. */
+  spend(target: { hero: HeroStat } | { perk: PerkId; stat: PerkStat }): boolean {
+    if (this.freePoints() <= 0) return false;
+    const p = current();
+    const u = sanitize(p.up);
+    if ('hero' in target) {
+      if (u[target.hero] >= heroCap(target.hero)) return false;
+      u[target.hero]++;
+    } else {
+      const cur = u.perks[target.perk] ?? { time: 0, power: 0 };
+      if (cur[target.stat] >= PERK_STAT_MAX) return false;
+      u.perks[target.perk] = { ...cur, [target.stat]: cur[target.stat] + 1 };
+    }
+    p.up = u;
+    putPlayer(p);
+    return true;
   },
 
   /** Where the hero was last: the map puts him there, a death resumes from that level. */

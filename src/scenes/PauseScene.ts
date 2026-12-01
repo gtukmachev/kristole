@@ -19,8 +19,9 @@ export class PauseScene extends Phaser.Scene {
     const items = [
       { label: 'Resume', act: () => this.resume() },
       { label: 'Restart level', act: () => this.restart() },
+      { label: 'Upgrades', act: () => this.upgrades() },
       { label: 'Perks', act: () => this.perks() },
-      { label: soundLabel(), act: () => { sfx.toggleMute(); texts[3].setText(soundLabel()); } },
+      { label: soundLabel(), act: () => { sfx.toggleMute(); texts[4].setText(soundLabel()); } },
       { label: 'Controls', act: () => this.controls() },
       { label: 'Main menu', act: () => this.toMenu() },
     ];
@@ -70,6 +71,12 @@ export class PauseScene extends Phaser.Scene {
     const game = this.scene.get('Game') as Phaser.Scene & { restartData?: () => object };
     this.scene.stop();
     game.scene.restart(game.restartData?.());
+  }
+
+  /** v11: the Avatar screen with the hero's upgrades (back here after). */
+  private upgrades() {
+    this.scene.stop();
+    this.scene.launch('Avatar', { from: 'pause' });
   }
 
   private perks() {
