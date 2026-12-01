@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
-import { backButton } from '../game/ui';
+import { backButton, makeButton, pointsBadge, shake } from '../game/ui';
+import { storage } from '../game/storage';
+import { PERK_STAT_MAX, perkBoost, type PerkStat } from '../game/upgrades';
 import { isTouch, hint as keyHint } from '../game/touch';
 import { menuScene } from '../game/menuChoice';
 import { ACC, FONT_HAND, FONT_IMPACT, FONT_SLAB, HEIGHT, INK, INK_FAINT, INK_SOFT, PAPER, WIDTH, hex } from '../game/constants';
@@ -8,8 +10,10 @@ import { PERKS, drawPerkIcon } from '../game/perks';
 import { sfx } from '../game/sfx';
 
 export interface PerksSceneData {
-  /** Opened from the pause screen (returns there) or from the main menu. */
-  from?: 'menu' | 'pause';
+  /** Opened from the pause screen (returns there), the main menu, or the Avatar screen (v11: back to it). */
+  from?: 'menu' | 'pause' | 'avatar';
+  /** From the Avatar screen: where the Avatar screen itself was opened. */
+  back?: 'menu' | 'pause' | 'camp';
 }
 
 const VIEW_TOP = 118;
@@ -32,7 +36,11 @@ interface Panel {
  * ▲ / ▼ at the edges show there is more (tap them to scroll a panel).
  */
 export class PerksScene extends Phaser.Scene {
-  private from: 'menu' | 'pause' = 'menu';
+  private from: 'menu' | 'pause' | 'avatar' = 'menu';
+  private back: 'menu' | 'pause' | 'camp' = 'menu';
+  private secsTexts: Phaser.GameObjects.Text[] = [];
+  private upTexts: { time: Phaser.GameObjects.Text; power: Phaser.GameObjects.Text }[] = [];
+  private badge?: () => void;
   private panels: Panel[] = [];
   private focus = 0;
   private list!: Phaser.GameObjects.Container;
@@ -51,6 +59,9 @@ export class PerksScene extends Phaser.Scene {
 
   init(data: PerksSceneData) {
     this.from = data?.from ?? 'menu';
+    this.back = data?.back ?? 'menu';
+    this.secsTexts = [];
+    this.upTexts = [];
     this.panels = [];
     this.focus = 0;
     this.t = 0;
@@ -61,8 +72,10 @@ export class PerksScene extends Phaser.Scene {
   }
 
   create() {
+    // over the paused game (v11: opened from the pause menu or the camp)
+    this.scene.bringToTop();
     const bg = this.add.graphics();
-    bg.fillStyle(PAPER, this.from === 'pause' ? 0.97 : 1);
+    bg.fillStyle(PAPER, this.from === 'menu' ? 1 : 0.97);
     bg.fillRect(0, 0, WIDTH, HEIGHT);
     // header and footer bands sit above the scrolling list
     const bands = this.add.graphics().setDepth(10);
@@ -93,13 +106,31 @@ export class PerksScene extends Phaser.Scene {
       const secs = this.add.text(name.x + name.width + 14, top + 28, `${Math.round(p.durationMs / 1000)} seconds`, {
         fontFamily: FONT_SLAB, fontSize: '19px', color: hex(ACC.main),
       });
-      const info = this.add.text(PANEL_X + 140, top + 66, p.info, { fontFamily: FONT_SLAB, fontSize: '20px', color: hex(INK), wordWrap: { width: 560 }, lineSpacing: 4 });
+      const info = this.add.text(PANEL_X + 140, top + 66, p.info, { fontFamily: FONT_SLAB, fontSize: '19px', color: hex(INK), wordWrap: { width: 410 }, lineSpacing: 4 });
+      // v11: two upgrade buttons — duration and power (added above the panel's tap zone)
+      const upObjs: Phaser.GameObjects.GameObject[] = [];
+      const ups = (['time', 'power'] as PerkStat[]).map((stat, k) => {
+        const bx = PANEL_X + PANEL_W - DEMO_W - 8 - 14 - 105, by = top + 38 + k * 62;
+        const b = makeButton(this, {
+          x: bx, y: by, w: 210, h: 44, label: stat === 'time' ? '+1  TIME' : '+1  POWER', fontSize: 20, color: INK, border: INK,
+          onClick: () => {
+            // a button scrolled under the header / footer is hidden but still there: only taps inside the view count
+            const py = this.input.activePointer.y;
+            if (!this.dragged && py >= VIEW_TOP && py <= VIEW_TOP + VIEW_H) this.spend(i, stat, b.container);
+          },
+        });
+        const t = this.add.text(bx, by + 24, '', { fontFamily: FONT_SLAB, fontSize: '13px', color: hex(INK_SOFT) }).setOrigin(0.5, 0);
+        upObjs.push(b.container, t);
+        return t;
+      });
+      this.upTexts.push({ time: ups[0], power: ups[1] });
+      this.secsTexts.push(secs);
       const demo = this.add.graphics();
       const hit = this.add.zone(PANEL_X + PANEL_W / 2, top + PANEL_H / 2, PANEL_W, PANEL_H).setInteractive({ useHandCursor: true });
       hit.on('pointerup', () => {
         if (!this.dragged) this.setFocus(i);
       });
-      this.list.add([frame, icon, key, name, secs, info, demo, hit]);
+      this.list.add([frame, icon, key, name, secs, info, demo, hit, ...upObjs]);
       this.panels.push({ frame, demo, top });
       this.drawDemo(i, 1.3); // a still frame until the panel is chosen
     });
@@ -108,8 +139,10 @@ export class PerksScene extends Phaser.Scene {
       'Get perks: one free pick on level 0 of every chapter  ·  break things that wobble, put out candles, scare birds  ·  big zombies sometimes drop one, giants drop three', {
         fontFamily: FONT_HAND, fontSize: '18px', color: hex(INK), align: 'center', wordWrap: { width: 1180 },
       }).setOrigin(0.5).setDepth(11);
-    if (!isTouch()) this.add.text(WIDTH / 2, HEIGHT - 30, '↑ ↓  choose     Esc  back', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '22px', color: hex(INK) }).setOrigin(0.5).setDepth(11);
+    if (!isTouch()) this.add.text(WIDTH / 2, HEIGHT - 30, '↑ ↓  choose     ←  +1 time     →  +1 power     Esc  back', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '22px', color: hex(INK) }).setOrigin(0.5).setDepth(11);
     backButton(this, () => this.close(), false);
+    this.badge = pointsBadge(this, WIDTH - 80, 56, false, () => storage.freePoints());
+    this.refreshUps();
 
     // ▲ / ▼: there is more above / below
     this.arrows = [-1, 1].map((d) => {
@@ -155,6 +188,15 @@ export class PerksScene extends Phaser.Scene {
     kb.on('keydown-W', () => this.setFocus(this.focus - 1));
     kb.on('keydown-S', () => this.setFocus(this.focus + 1));
     kb.on('keydown-ESC', () => this.close());
+    // v11: ← = +1 duration, → = +1 power on the chosen perk
+    // (a held key repeats: only the first press spends — points can't be taken back)
+    const once = (stat: PerkStat) => (e: KeyboardEvent) => {
+      if (!e.repeat) this.spend(this.focus, stat);
+    };
+    kb.on('keydown-LEFT', once('time'));
+    kb.on('keydown-RIGHT', once('power'));
+    kb.on('keydown-A', once('time'));
+    kb.on('keydown-D', once('power'));
     kb.on('keydown-BACKSPACE', () => this.close());
     this.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => this.setFocus(this.focus + Math.sign(dy)));
     this.setFocus(0, true);
@@ -238,8 +280,41 @@ export class PerksScene extends Phaser.Scene {
     this.drawDemo(this.focus, this.t);
   }
 
+  /** v11: one point into a perk's duration or power (can't be taken back). */
+  private spend(i: number, stat: PerkStat, target?: Phaser.GameObjects.Container) {
+    if (!storage.spend({ perk: PERKS[i].id, stat })) {
+      sfx.denied();
+      if (target) shake(this, target);
+      return;
+    }
+    if (!target) sfx.click(); // a button plays its own click
+    if (target) {
+      this.tweens.killTweensOf(target);
+      target.setScale(1);
+      this.tweens.add({ targets: target, scale: 1.1, duration: 80, yoyo: true });
+    }
+    if (i !== this.focus) this.setFocus(i);
+    this.refreshUps();
+  }
+
+  private refreshUps() {
+    const u = storage.getUpgrades();
+    PERKS.forEach((p, i) => {
+      const b = perkBoost(u, p.id);
+      const pts = u.perks[p.id] ?? { time: 0, power: 0 };
+      this.secsTexts[i]?.setText(`${Math.round(p.durationMs / 1000) + b.extra} seconds` + (b.power > 1 ? `  ·  power ×${b.power}` : ''));
+      this.upTexts[i]?.time.setText(`${pts.time}/${PERK_STAT_MAX}  ·  +1 s per 2 points`);
+      this.upTexts[i]?.power.setText(`${pts.power}/${PERK_STAT_MAX}  ·  ×${b.power}` + (b.power < 4 ? `, ×${b.power + 1} at ${b.power * 10}` : ' (max)'));
+    });
+    this.badge?.();
+  }
+
   private close() {
     sfx.click();
+    if (this.from === 'avatar') {
+      this.scene.start('Avatar', { from: this.back });
+      return;
+    }
     if (this.from === 'pause') {
       this.scene.stop();
       this.scene.launch('Pause');

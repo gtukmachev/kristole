@@ -208,7 +208,8 @@ export class Spear {
   private trail: { x: number; y: number }[] = [];
   dead = false;
 
-  constructor(scene: Phaser.Scene, public x: number, public y: number, readonly dir: number, readonly kind: SwingKind) {
+  /** v11: `look` = how bold it is (spear power): thicker shaft, bigger head, brighter trail. */
+  constructor(scene: Phaser.Scene, public x: number, public y: number, readonly dir: number, readonly kind: SwingKind, readonly look = 1) {
     this.g = scene.add.graphics().setDepth(22);
     this.vx = dir * 1150;
     this.vy = kind === 'high' ? -60 : 0;
@@ -234,17 +235,18 @@ export class Spear {
     g.clear();
     for (let i = 1; i < this.trail.length; i++) {
       const a = this.trail[i - 1], b = this.trail[i];
-      g.lineStyle(2 + i, ACC.main, (i / this.trail.length) * 0.7);
+      g.lineStyle((2 + i) * this.look, ACC.main, Math.min(1, (i / this.trail.length) * 0.7 * (0.8 + 0.2 * this.look)));
       g.lineBetween(a.x, a.y, b.x, b.y);
     }
     const c = Math.cos(this.angle), s = Math.sin(this.angle);
     const tail = { x: this.x - c * 50 * FIG, y: this.y - s * 50 * FIG };
     const tip = { x: this.x + c * 30 * FIG, y: this.y + s * 30 * FIG };
-    g.lineStyle(4, INK, 1);
+    g.lineStyle(4 * this.look, INK, 1);
     g.lineBetween(tail.x, tail.y, tip.x, tip.y);
     g.fillStyle(INK, 1);
-    const hx = tip.x + c * 16, hy = tip.y + s * 16;
-    g.fillTriangle(hx, hy, tip.x - s * 7, tip.y + c * 7, tip.x + s * 7, tip.y - c * 7);
+    const hl = 16 * this.look, hw = 7 * this.look;
+    const hx = tip.x + c * hl, hy = tip.y + s * hl;
+    g.fillTriangle(hx, hy, tip.x - s * hw, tip.y + c * hw, tip.x + s * hw, tip.y - c * hw);
     g.lineStyle(2, ACC.main, 1);
     g.lineBetween(tail.x, tail.y, tail.x + c * 12, tail.y + s * 12);
   }
@@ -268,6 +270,8 @@ export class Angel {
   private swingT = 1;
   private leaving = false;
   done = false;
+  /** v11: the zombie it goes for (other angels pick another one). */
+  target?: Zombie;
 
   constructor(scene: Phaser.Scene, x: number) {
     this.g = scene.add.graphics().setDepth(23);
@@ -291,6 +295,7 @@ export class Angel {
     let tx: number, ty: number;
     const targets = zombies.filter((z) => z.hittable).sort((a, b) => Math.abs(a.x - player.x) - Math.abs(b.x - player.x));
     const target = this.leaving ? undefined : targets[0];
+    this.target = target;
     if (this.leaving) {
       tx = this.x;
       ty = -200;

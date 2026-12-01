@@ -19,6 +19,8 @@ export interface TouchHost {
   /** Sound button centre (screen space) and what it does. */
   soundAt?: { x: number; y: number };
   onSound?(): void;
+  /** v11: extra screen buttons (the camp's UPGRADE button): a tap inside one calls it. */
+  buttons?(): { x: number; y: number; w: number; h: number; on(): void }[];
   /** The hero is in the air (Simple: a short touch then doesn't steer). */
   inAir?(): boolean;
   /** The hero flies as the ghost (Simple: swipes and the lower tap zone steer up / down). */
@@ -107,6 +109,13 @@ export abstract class TouchInput {
       this.reset();
       h.onPause();
       return;
+    }
+    for (const b of h.buttons?.() ?? []) {
+      if (Math.abs(x - b.x) < b.w / 2 && Math.abs(y - b.y) < b.h / 2) {
+        this.reset();
+        b.on();
+        return;
+      }
     }
     // sound button (next to pause)
     if (h.soundAt && h.onSound && Math.hypot(x - h.soundAt.x, y - h.soundAt.y) < 32) {

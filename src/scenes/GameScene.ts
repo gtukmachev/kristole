@@ -17,11 +17,12 @@ import { hint as keyHint, isTouch } from '../game/touch';
 import type { AmbientMode } from '../game/ambient';
 import { drawBackground, groundKey } from '../game/background';
 import { Ambient } from '../game/ambient';
-import { NO_PERKS, Player, type PlayerHost, type PlayerInput, type Rect, type SwingKind } from '../game/Player';
+import { NO_PERKS, Player, powerGrow, type PlayerHost, type PlayerInput, type Rect, type SwingKind } from '../game/Player';
 import { Zombie, type ZombieHost } from '../game/Zombie';
 import { sfx } from '../game/sfx';
 import { storage, type WeaponId } from '../game/storage';
 import { drawWeapon, type ZombieVariant } from '../game/figure';
+import { type Upgrades, emptyUpgrades, killXp, levelBonusMul, levelOf, perkBoost } from '../game/upgrades';
 
 export interface GameSceneData {
   chapter: number;
@@ -118,6 +119,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     sub: Phaser.GameObjects.Text;
     hint: Phaser.GameObjects.Text;
     mute: Phaser.GameObjects.Text;
+    lvlTag: Phaser.GameObjects.Text;
   };
   private debugG?: Phaser.GameObjects.Graphics;
   private hitStop = 0;
@@ -141,7 +143,17 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
   private pickups: PerkPickup[] = [];
   private secrets: Secret[] = [];
   private spears: Spear[] = [];
-  private angel?: Angel;
+  private angels: Angel[] = [];
+  /** v11: upgrades of this player (read once per level). */
+  private up: Upgrades = emptyUpgrades();
+  /** v11: experience from kills on this level (the level bonus is counted from it). */
+  private levelXp = 0;
+  /** v11: the player level when this level started (for the stats). */
+  private heroLevelAtStart = 1;
+  /** v11: freeze flashes (damage ticks) per frozen zombie. */
+  private freezeTick = new Map<Zombie, number>();
+  /** v11: the cocoon was on last frame (it blows up when it ends). */
+  private cocoonOn = false;
   private dawn?: DawnFx;
   private ash!: Phaser.GameObjects.Particles.ParticleEmitter;
   /** Perk slots pressed since the last frame (by physical key, so any layout and the numpad work). */
@@ -165,7 +177,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     this.levelIdx = data.level ?? -1; // -1 = level 0 of the chapter (pick a perk)
     this.weaponId = data.weapon ?? 'sword';
     this.score = data.score ?? 0;
-    this.startHp = data.hp ?? 100;
+    this.startHp = data.hp ?? NaN; // NaN = full health (set once the upgrades are known)
     this.levelStartScore = this.score;
     this.levelStartKills = data.kills ?? 0;
     this.fromPlace = data.fromPlace;
@@ -190,7 +202,11 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     this.pickups = [];
     this.secrets = [];
     this.spears = [];
-    this.angel = undefined;
+    this.angels = [];
+    this.levelXp = 0;
+    this.heroLevelAtStart = levelOf(storage.getXp()).level;
+    this.freezeTick = new Map();
+    this.cocoonOn = false;
     this.dawn = undefined;
     this.shuttles = [];
     this.heli = undefined;
@@ -228,6 +244,11 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       // the ghost flies through ledges
       this.physics.add.collider(this.player.zone, zone, undefined, () => !this.player.fx.ghost);
     }
+    // v11: upgrades — health, attack, dash; perk powers
+    this.up = storage.getUpgrades();
+    this.player.applyUpgrades(this.up);
+    for (const pd of PERKS) this.player.pow[pd.id] = perkBoost(this.up, pd.id).power;
+    if (Number.isNaN(this.startHp)) this.startHp = this.player.maxHp;
     this.player.hp = this.startHp;
     this.player.god = params.has('god');
     if (params.has('hitboxes')) this.debugG = this.add.graphics().setDepth(200);
@@ -316,6 +337,8 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       // Don't let keys that were held while paused leak into the game.
       kb.resetKeys();
       this.perkPresses = [];
+      // v11: points may have been spent on the Avatar / Perks screens
+      this.refreshUpgrades();
       // the scheme may have been changed on the Controls screen (from the pause menu)
       if (this.touchScheme !== currentScheme()) this.makeTouch();
       else this.touch?.reset();
@@ -339,7 +362,9 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       this.add.text(x, y, s, { fontFamily: font, fontSize: `${size}px`, color: hex(INK) }).setDepth(100).setScrollFactor(0);
     const hp = this.add.graphics().setDepth(100).setScrollFactor(0);
     const name = storage.getProfile().name;
-    txt(24, 14, name, 22);
+    const nameT = txt(24, 14, name, 22);
+    // v11: the player level tag next to the name
+    const lvlTag = txt(24 + nameT.width + 10, 16, '', 18).setBackgroundColor(hex(INK)).setColor('#ffffff').setPadding(6, 1, 6, 1);
     const wIcon = this.add.graphics().setDepth(100).setScrollFactor(0);
     drawWeapon(wIcon, this.weaponId, { x: 286, y: 66 }, { x: 0.8, y: -0.6 }, 0.75);
     const levelName = this.isCamp ? `${ch.title}  ·  ${this.place.name.toUpperCase()}` : `${ch.title}  ·  LEVEL ${this.levelIdx + 1}/${ch.levels}  ·  ${this.place.name.toUpperCase()}`;
@@ -350,11 +375,13 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     const combo = txt(SOUND_BTN.x - 40, 52, '', 24).setOrigin(1, 0);
     this.drawPauseButton();
     const banner = txt(WIDTH / 2, 250, '', 84).setOrigin(0.5).setAlpha(0);
-    const sub = txt(WIDTH / 2, 320, '', 30, FONT_HAND).setOrigin(0.5).setAlpha(0);
+    const sub = txt(WIDTH / 2, 302, '', 30, FONT_HAND).setOrigin(0.5, 0).setAlpha(0).setAlign('center'); // v11: may be 3 lines (the XP stats)
     const hint = txt(WIDTH / 2, HEIGHT - 42, '', 20, FONT_HAND).setOrigin(0.5).setAlpha(0);
     // the speaker button shows on / off; the old text stays hidden
     const mute = txt(WIDTH - 24, HEIGHT - 34, '', 18).setOrigin(1, 0).setVisible(false);
-    this.hud = { hp, score, combo, level, wave, banner, sub, hint, mute };
+    this.hud = { hp, score, combo, level, wave, banner, sub, hint, mute, lvlTag };
+    this.campBtn = undefined;
+    this.drawCampButton();
     if (this.chapter === 0 && this.levelIdx <= 0) {
       hint.setText(keyHint(
         '← →  move (double-tap = dash)    ↑ / Space  jump (again in air = flip)    ↓  duck    W  swing up    S  swing down    A / D  block    1…0  perks    Esc  pause',
@@ -457,8 +484,9 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
         return ahead > 0 && ahead < (z.hurtbox().right - z.hurtbox().left) * 0.5 + 14 && o.state !== 'dying';
       });
     }
-    // slow perk: zombies at half speed (not while they come in: the whole wave arrives, then is slow)
-    const slow = this.player.fx.slow ? 0.5 : 1;
+    // slow perk: zombies slower (v11: 1.5× and more with power) (not while they come in: the whole wave arrives, then is slow)
+    // v11: 1.5× slower at the start, more with its power (2×, 2.5×, 3×)
+    const slow = this.player.fx.slow ? 1 / (1 + 0.5 * this.pow('slow')) : 1;
     for (const z of [...this.zombies]) {
       z.slow = slow;
       z.update(dt, this.player);
@@ -466,6 +494,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     this.separatePlayer();
     this.updateSpears(dt);
     this.updateAngel(dt);
+    this.updateFreeze(dt);
     for (const sc of this.secrets) {
       sc.update(dt);
       if (!this.player.dead) sc.playerNear(this.player.x, this.player.footY);
@@ -556,6 +585,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       perkSlots: PERKS.length,
       onPerk: (i) => this.perkPresses.push(i),
       onPause: () => this.openPause(),
+      buttons: () => (this.isCamp ? [{ ...GameScene.CAMP_BTN, on: () => this.openUpgrades() }] : []),
       pauseAt: PAUSE_BTN,
       soundAt: SOUND_BTN,
       onSound: () => sfx.toggleMute(),
@@ -595,6 +625,52 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     z.on('pointerup', (p: Phaser.Input.Pointer) => {
       if (!p.wasTouch) this.openPause();
     });
+  }
+
+  /** v11: re-reads the upgrades after the Avatar / Perks screens: health grows by what was added, perks get their new power. */
+  private refreshUpgrades() {
+    const p = this.player;
+    const hp = p.hp, maxHp = p.maxHp, energy = p.energy;
+    this.up = storage.getUpgrades();
+    p.applyUpgrades(this.up);
+    p.hp = Math.max(1, hp + (p.maxHp - maxHp));
+    // "Restart level" starts with the new health too
+    this.startHp += Math.max(0, p.maxHp - maxHp);
+    p.energy = Math.min(p.maxEnergy, energy);
+    for (const pd of PERKS) p.pow[pd.id] = perkBoost(this.up, pd.id).power;
+    this.drawCampButton();
+  }
+
+  /** v11: in the chapter's camp, a button to the Avatar screen (the upgrades), with the free points. */
+  private campBtn?: { g: Phaser.GameObjects.Graphics; t: Phaser.GameObjects.Text; z: Phaser.GameObjects.Zone };
+  private static readonly CAMP_BTN = { x: 144, y: 136, w: 240, h: 40 };
+  private drawCampButton() {
+    if (!this.isCamp) return;
+    const b = GameScene.CAMP_BTN;
+    if (!this.campBtn) {
+      const g = this.add.graphics().setDepth(100).setScrollFactor(0);
+      const t = this.add.text(b.x, b.y, '', { fontFamily: FONT_IMPACT, fontSize: '20px', color: hex(INK) }).setOrigin(0.5).setDepth(101).setScrollFactor(0);
+      const z = this.add.zone(b.x, b.y, b.w, b.h).setScrollFactor(0).setDepth(101).setInteractive({ useHandCursor: true });
+      z.on('pointerup', (p: Phaser.Input.Pointer) => {
+        if (!p.wasTouch) this.openUpgrades();
+      });
+      this.campBtn = { g, t, z };
+    }
+    const n = storage.freePoints();
+    const { g, t } = this.campBtn;
+    g.clear();
+    g.fillStyle(n > 0 ? ACC.main : 0xffffff, n > 0 ? 0.9 : 1);
+    g.fillRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
+    g.lineStyle(3, INK, 1);
+    g.strokeRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
+    t.setText(n > 0 ? `★ UPGRADES  ·  ${n} POINTS` : '★ UPGRADES').setColor(n > 0 ? '#ffffff' : hex(INK));
+  }
+
+  private openUpgrades() {
+    if (this.phase === 'over' || !this.scene.isActive()) return;
+    sfx.click();
+    this.scene.launch('Avatar', { from: 'camp' });
+    this.scene.pause();
   }
 
   private openPause() {
@@ -803,10 +879,18 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     }
     const def = PERKS[i];
     this.perkCounts[i]--;
-    this.perkLeft[i] = def.durationMs / 1000;
+    this.perkLeft[i] = this.perkDur(i);
     sfx.perkOn(i / 9);
     activationFx(this, def.id, this.player);
-    this.tip('perkOn', `${def.name}: ${def.blurb.toLowerCase()} for ${Math.round(def.durationMs / 1000)} seconds!`);
+    this.tip('perkOn', `${def.name}: ${def.blurb.toLowerCase()} for ${Math.round(this.perkDur(i))} seconds!`);
+  }
+
+  /** v11: a perk's duration in seconds, with its upgrade. */
+  private perkDur(i: number) {
+    return PERKS[i].durationMs / 1000 + perkBoost(this.up, PERKS[i].id).extra;
+  }
+  private pow(id: PerkId) {
+    return this.player.pow[id];
   }
 
   /** Ticks active perks (real time, so slow motion doesn't stretch them) and applies their effects. */
@@ -821,19 +905,26 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     });
     if (wasGhost && !fx.ghost) this.player.body.setAllowGravity(true);
     // angel: comes while the perk works, flies away after
-    if (on('angel') && !this.angel) this.angel = new Angel(this, this.player.x);
-    if (on('angel') && this.angel) this.angel.stay();
-    if (!on('angel') && this.angel) this.angel.leave();
+    // v11: angel power brings more angels: a 2nd at 15 points, a 3rd at 30
+    const angelPts = this.up.perks.angel?.power ?? 0;
+    const nAngels = on('angel') ? 1 + (angelPts >= 15 ? 1 : 0) + (angelPts >= 30 ? 1 : 0) : 0;
+    while (this.angels.length < nAngels) this.angels.push(new Angel(this, this.player.x + this.angels.length * 60));
+    this.angels.forEach((a, k) => (k < nAngels ? a.stay() : a.leave()));
+    // cocoon: blows up when it ends, hitting the zombies around
+    if (this.cocoonOn && !on('invinc') && !this.player.dead) this.cocoonBlast();
+    this.cocoonOn = on('invinc');
+    // dawn: the sun heals the player (more with its power)
+    if (on('dawn') && !this.player.dead) this.player.heal(4 * this.pow('dawn') * dt);
     // dawn: every zombie crumbles, new ones too (and it keeps working in the next place)
     if (on('dawn') && !this.dawn) this.dawn = new DawnFx(this);
     if (this.dawn) {
-      const left = this.perkLeft[PERK_INDEX.dawn] / (PERKS[PERK_INDEX.dawn].durationMs / 1000);
+      const left = this.perkLeft[PERK_INDEX.dawn] / this.perkDur(PERK_INDEX.dawn);
       this.dawn.update(dt, left);
       if (this.dawn.lit && on('dawn')) {
         for (const z of this.zombies) {
           if (!z.alive || (z.state === 'rising' && !z.hittable)) continue;
           z.crumble();
-          this.onKill(z, 'low', z.size === 'big' || z.size === 'giant');
+          this.onKill(z, 'low', z.size === 'big' || z.size === 'giant', this.pow('dawn'));
         }
       }
       if (!on('dawn') && left <= 0) {
@@ -922,7 +1013,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
   }
 
   throwSpear(player: Player, kind: SwingKind, x: number, y: number) {
-    const sp = new Spear(this, x, y, player.facing, kind);
+    const sp = new Spear(this, x, y, player.facing, kind, player.look('spear'));
     sp.throwerFoot = player.onGround ? player.footY : Infinity; // a hit counts as "from the ledge" by where it was thrown
     this.spears.push(sp);
     sfx.spear();
@@ -936,7 +1027,8 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       for (const z of this.zombies) {
         if (!z.hittable || sp.hit.has(z) || !overlap(box, z.hurtbox())) continue;
         sp.hit.add(z); // pierces: keeps flying through
-        const dmg = Math.round(45 * (this.player.fx.sword ? 1.6 : 1));
+        // v11: spear power = more damage; sharp blade and attack add up as before
+        const dmg = Math.round(45 * this.pow('spear') * (this.player.fx.sword ? 1 + 0.6 * this.pow('sword') : 1) * this.player.atkMul);
         if (this.fromLedge(z, sp.throwerFoot)) z.anger();
         this.hitZombie(z, dmg, sp.kind, sp.dir, 220, box.top, false, true);
       }
@@ -946,14 +1038,59 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
   }
 
   private updateAngel(dt: number) {
-    const a = this.angel;
-    if (!a) return;
-    a.update(dt, this.zombies, this.player, (z) => {
-      this.hitZombie(z, 30, 'high', z.x >= a.x ? 1 : -1, 140, 0, false, false);
-    });
-    if (a.done) {
-      a.destroy();
-      this.angel = undefined;
+    // v11: several angels go for different zombies (each skips the ones the others are after)
+    const taken = new Set<Zombie>();
+    for (const a of this.angels) {
+      const free = this.zombies.filter((z) => !taken.has(z));
+      a.update(dt, free.length ? free : this.zombies, this.player, (z) => {
+        this.hitZombie(z, Math.round(30 * this.pow('angel') * this.player.atkMul), 'high', z.x >= a.x ? 1 : -1, 140, 0, false, false);
+      });
+      if (a.target) taken.add(a.target);
+      if (a.done) a.destroy();
+    }
+    this.angels = this.angels.filter((a) => !a.done);
+  }
+
+  /** v11: a frozen zombie flashes every 0.5 s and takes 5% of its health (× freeze power). */
+  private updateFreeze(dt: number) {
+    for (const z of this.zombies) {
+      if (!z.frozen) {
+        this.freezeTick.delete(z);
+        continue;
+      }
+      const t = (this.freezeTick.get(z) ?? 0.5) - dt;
+      if (t > 0) {
+        this.freezeTick.set(z, t);
+        continue;
+      }
+      this.freezeTick.set(z, 0.5);
+      const dmg = Math.max(1, Math.round(z.maxHp * 0.05 * this.pow('freeze')));
+      const killed = z.frostBite(dmg);
+      const hb = z.hurtbox();
+      this.spill(z.x, (hb.top + hb.bottom) / 2, 0, Math.round(4 * this.player.look('freeze')));
+      if (killed) this.onKill(z, 'low', z.size === 'big' || z.size === 'giant');
+    }
+    for (const z of [...this.freezeTick.keys()]) if (!this.zombies.includes(z)) this.freezeTick.delete(z);
+  }
+
+  /** v11: the cocoon blows up at its end: damage to the zombies around (more with its power). */
+  private cocoonBlast() {
+    const p = this.player;
+    const R = 230 * powerGrow(this.pow('invinc'), 0.15);
+    const dmg = Math.round(60 * this.pow('invinc') * p.atkMul);
+    const cy = p.footY - 60;
+    const g = this.add.graphics().setDepth(41).setPosition(p.x, cy);
+    g.fillStyle(ACC.main, 0.25);
+    g.fillCircle(0, 0, R);
+    g.lineStyle(6 * p.look('invinc'), ACC.main, 1);
+    g.strokeCircle(0, 0, R);
+    g.setScale(0.3);
+    this.tweens.add({ targets: g, scale: 1, alpha: 0, duration: 420, ease: 'Cubic.Out', onComplete: () => g.destroy() });
+    this.cameras.main.shake(220, 0.01);
+    sfx.guardBreak();
+    for (const z of [...this.zombies]) {
+      if (!z.hittable || Math.abs(z.x - p.x) > R) continue;
+      this.hitZombie(z, dmg, 'low', Math.sign(z.x - p.x) || 1, 380, 0, false, true);
     }
   }
 
@@ -1141,7 +1278,36 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     const bonus = 500 * (this.levelIdx + 1) * (this.chapter + 1);
     this.score += bonus;
     sfx.levelComplete();
-    this.banner(lastLevel ? 'CHAPTER COMPLETE!' : 'LEVEL COMPLETE', `+${bonus} bonus`, 2400);
+    // v11: the level bonus = ×2 the kill XP (×3 on the chapter's last level), plus the stats
+    const kxp = this.levelXp;
+    const bxp = kxp * levelBonusMul(lastLevel);
+    this.gainXp(bxp);
+    const ups = levelOf(storage.getXp()).level - this.heroLevelAtStart;
+    const stats = this.isCamp
+      ? `+${bonus} bonus`
+      : `+${bonus} bonus\n+${kxp} XP zombies  ·  +${bxp} XP ${lastLevel ? 'chapter' : 'level'} bonus (×${levelBonusMul(lastLevel)})  =  ${kxp + bxp} XP` +
+        (ups > 0 ? `\n+${ups} PLAYER LEVEL${ups > 1 ? 'S' : ''}!  ·  points to spend: AVATAR` : '');
+    this.banner(lastLevel ? 'CHAPTER COMPLETE!' : 'LEVEL COMPLETE', stats, 3200);
+  }
+
+  /** v11: adds experience; a new player level flashes up right away, without stopping the fight. */
+  private gainXp(n: number) {
+    if (n <= 0) return;
+    const r = storage.addXp(n);
+    if (r.to > r.from) this.levelUpFx(r.to);
+  }
+
+  private levelUpFx(level: number) {
+    const [r, g, b] = rgbOf(ACC.main);
+    this.cameras.main.flash(260, r, g, b, false);
+    sfx.perkOn(1);
+    const t = this.add
+      .text(WIDTH / 2, 190, `LEVEL ${level}!`, { fontFamily: FONT_IMPACT, fontSize: '72px', color: hex(ACC.main), stroke: hex(INK), strokeThickness: 8 })
+      .setOrigin(0.5)
+      .setDepth(115)
+      .setScrollFactor(0)
+      .setScale(0.6);
+    this.tweens.add({ targets: t, scale: 2.2, alpha: 0, duration: 1400, ease: 'Cubic.Out', onComplete: () => t.destroy() });
   }
 
   private goNext() {
@@ -1150,7 +1316,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       weapon: this.weaponId,
       score: this.score,
       // the level bonus heals up to 100%; health overfilled by hearts carries over
-      hp: Math.max(this.player.hp, Math.min(100, this.player.hp + (this.isCamp ? 0 : 35))),
+      hp: Math.max(this.player.hp, Math.min(this.player.maxHp, this.player.hp + (this.isCamp ? 0 : 35 * this.player.maxHp / 100))),
       kills: this.kills,
       fromPlace: this.place.id,
       perks: this.perkCounts,
@@ -1193,9 +1359,11 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     for (const sc of this.secrets) if (!hitOnce.has(sc) && sc.hit(box)) hitOnce.add(sc);
     for (const pk of this.pickups) if (overlap(box, this.pickupBox(pk))) this.collectPerk(pk);
     // perk multipliers
-    const mul = (fx.sword ? 1.6 : 1) * (fx.long ? 1.3 : 1) * (fx.ghost ? 2 : 1) * (fx.berserk ? 0.7 : 1);
+    // v11: each perk's bonus grows with its power; the attack upgrade multiplies it all
+    const pw = player.pow;
+    const mul = (fx.sword ? 1 + 0.6 * pw.sword : 1) * (fx.long ? 1 + 0.3 * pw.long : 1) * (fx.ghost ? 1 + pw.ghost : 1) * (fx.berserk ? 0.7 : 1) * player.atkMul;
     // long sword: a real shove — the zombie flies back out of its own reach (heavy ones half as far)
-    const knock = fx.long ? LONG_SHOVE : 1;
+    const knock = fx.long ? LONG_SHOVE * powerGrow(pw.long, 0.5) : 1;
     for (const z of this.zombies) {
       if (!z.hittable || hitOnce.has(z)) continue;
       if (!overlap(box, z.hurtbox())) continue;
@@ -1220,7 +1388,10 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     const hy = kind === 'high' ? hb.top + (hb.bottom - hb.top) * 0.25 : hb.top + (hb.bottom - hb.top) * 0.6;
     const hx = dir > 0 ? hb.left + 4 : hb.right - 4;
     const big = z.size === 'big' || z.size === 'giant';
-    this.spill(hx, Math.max(hy, minY), dir, killed ? 34 : heavyFx ? 14 : 7);
+    // v11: a powered-up perk spills more blood, so its strength shows
+    const fx = this.player.fx, pw = this.player.pow;
+    const gore = Math.max(fx.sword ? pw.sword : 1, fx.long ? pw.long : 1, fx.ghost ? pw.ghost : 1, fx.spear ? pw.spear : 1, fx.berserk ? pw.berserk : 1);
+    this.spill(hx, Math.max(hy, minY), dir, Math.round((killed ? 34 : heavyFx ? 14 : 7) * powerGrow(gore, 0.4)));
     this.impact(hx, Math.max(hy, minY), killed || heavySound ? 1.3 : 1);
     if (killed && (big || Math.random() < 0.25)) this.lensBlood(big ? 4 : 1);
     sfx.hit(heavySound);
@@ -1231,8 +1402,12 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     if (killed) this.onKill(z, kind, big);
   }
 
-  private onKill(z: Zombie, kind: SwingKind, big: boolean) {
+  private onKill(z: Zombie, kind: SwingKind, big: boolean, xpMul = 1) {
     this.kills++;
+    // v11: experience for the kill (saved right away: a death keeps it). Dawn power gives more.
+    const xp = Math.round(killXp(z.maxHp) * xpMul);
+    this.levelXp += xp;
+    this.gainXp(xp);
     const lastOne = this.phase === 'wave' && this.waveIdx === this.level.waves.length - 1 && !this.spawnQueue.length && this.pending === 0 && this.zombies.filter((o) => o.alive).length === 0;
     if (lastOne || z.size === 'giant') this.slowLeft = 0.9;
     this.combo = this.comboTimer > 0 ? this.combo + 1 : 1;
@@ -1492,7 +1667,21 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
         hp.strokeRect(cx, ey, cw, eh);
       }
     }
-    this.perkBar.draw(this.perkCounts, this.perkLeft.map((l, i) => (l > 0 ? l / (PERKS[i].durationMs / 1000) : 0)), this.time.now / 1000);
+    // v11: a thin experience bar under the dash cells, and the level tag
+    {
+      const info = levelOf(storage.getXp());
+      const xy = sy + sh + 5 + 8 + 5, xh = 5;
+      const f = info.need ? info.into / info.need : 1;
+      hp.fillStyle(0xffffff, 1);
+      hp.fillRect(x, xy, w, xh);
+      hp.fillStyle(ACC.dark, 1);
+      hp.fillRect(x, xy, w * f, xh);
+      hp.lineStyle(1.5, INK, 1);
+      hp.strokeRect(x, xy, w, xh);
+      const tag = `LV ${info.level}`;
+      if (this.hud.lvlTag.text !== tag) this.hud.lvlTag.setText(tag);
+    }
+    this.perkBar.draw(this.perkCounts, this.perkLeft.map((l, i) => (l > 0 ? l / this.perkDur(i) : 0)), this.time.now / 1000);
     score.setText(String(this.score).padStart(6, '0'));
     combo.setText(this.combo > 1 && this.comboTimer > 0 ? `COMBO x${Math.min(this.combo, 5)}` : '');
     const total = this.level.waves.length;
@@ -1540,7 +1729,13 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       score: this.score,
       zombies: this.zombies.map((z) => ({ size: z.size, state: z.state, x: Math.round(z.x), hp: z.hp, frozen: z.frozen, ash: z.ash })),
       spears: this.spears.length,
-      angel: !!this.angel,
+      angel: this.angels.length,
+      xp: storage.getXp(),
+      heroLevel: levelOf(storage.getXp()).level,
+      freePoints: storage.freePoints(),
+      up: storage.getUpgrades(),
+      maxHp: this.player.maxHp,
+      maxEnergy: this.player.maxEnergy,
       kills: this.kills,
       queue: this.spawnQueue.length,
       player: { x: Math.round(this.player.x), y: Math.round(this.player.footY), crouch: this.player.crouching, facing: this.player.facing > 0 },

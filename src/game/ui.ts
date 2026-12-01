@@ -24,6 +24,15 @@ export interface ButtonOpts {
   onDisabled?: () => void;
 }
 
+/** v11: a "no" shake that always comes back to where the object stands (taps during a shake don't drift it). */
+export function shake(scene: Phaser.Scene, o: Phaser.GameObjects.Container) {
+  const x0 = (o.getData('x0') as number | undefined) ?? o.x;
+  o.setData('x0', x0);
+  scene.tweens.killTweensOf(o);
+  o.setX(x0).setScale(1);
+  scene.tweens.add({ targets: o, x: x0 + 8, duration: 40, yoyo: true, repeat: 2, onComplete: () => o.setX(x0) });
+}
+
 /** White-framed button in the style of Leo's menu mockup. */
 export function makeButton(scene: Phaser.Scene, o: ButtonOpts): Button {
   const enabled = o.enabled ?? true;
@@ -144,6 +153,7 @@ export class GridNav {
       }
       this.col = Math.min(this.rows[this.row].length - 1, this.col + 1);
     } else if (k === 'Enter' || k === 'Space' || k === 'NumpadEnter') {
+      if (e.repeat) return; // a held Enter must not press again and again (v11: spending points)
       this.current.activate();
       return;
     } else if (k === 'Escape' || k === 'Backspace') {
@@ -205,4 +215,33 @@ export function drawSpeaker(g: Phaser.GameObjects.Graphics, x: number, y: number
     g.arc(x + 3, y, 12, -0.9, 0.9);
     g.strokePath();
   }
+}
+
+/**
+ * v11: the circle with the free upgrade points, top right (Avatar and Perks screens).
+ * Returns a function that redraws it with the current number.
+ */
+export function pointsBadge(scene: Phaser.Scene, x: number, y: number, dark: boolean, get: () => number) {
+  const g = scene.add.graphics().setDepth(30);
+  const n = scene.add.text(x, y - 2, '', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '34px', color: '#ffffff' }).setOrigin(0.5).setDepth(31);
+  scene.add
+    .text(x, y + 48, 'POINTS', { fontFamily: FONT_SLAB, fontStyle: 'bold', fontSize: '14px', color: dark ? hex(MENU_PALE) : hex(INK) })
+    .setOrigin(0.5)
+    .setDepth(31);
+  let last = -1;
+  const draw = () => {
+    const v = get();
+    if (v === last) return;
+    const grew = v > last && last >= 0;
+    last = v;
+    g.clear();
+    g.fillStyle(v > 0 ? MENU_ORANGE : 0x777777, 1);
+    g.fillCircle(x, y, 34);
+    g.lineStyle(4, dark ? MENU_WHITE : INK, 1);
+    g.strokeCircle(x, y, 34);
+    n.setText(String(v));
+    if (grew) scene.tweens.add({ targets: n, scale: 1.3, duration: 90, yoyo: true });
+  };
+  draw();
+  return draw;
 }

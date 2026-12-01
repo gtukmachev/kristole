@@ -4,6 +4,8 @@ import { WEAPONS, type WeaponDef } from './data';
 import { drawFigure, ease, lerpPose, pose, type Pose } from './figure';
 import { sfx } from './sfx';
 import type { Profile, WeaponId } from './storage';
+import type { PerkId } from './perks';
+import { type Upgrades, attackMul, dashCharge, dashSlots, maxHpOf } from './upgrades';
 
 export type SwingKind = 'high' | 'low';
 
@@ -44,6 +46,8 @@ export const NO_PERKS: PlayerPerks = { sword: false, long: false, spear: false, 
 const LONG_MUL = 1.5;
 const GHOST_SCALE = 1 / 1.5;
 const BERSERK_TICK = 0.065;
+/** v11: perk power 1..4 → how much a perk's main effect grows: base × (1 + k × (power − 1)). */
+export const powerGrow = (power: number, k: number) => 1 + k * (power - 1);
 
 export type HitResult = 'blocked' | 'hit' | 'ignored';
 type AttackCtx = 'stand' | 'crouch' | 'air';
@@ -173,6 +177,12 @@ export class Player {
     spin?: boolean;
   } | null = null;
   fx: PlayerPerks = { ...NO_PERKS };
+  /** v11: power of each perk (1..4, from upgrades), set by the scene. */
+  pow: Record<PerkId, number> = { sword: 1, freeze: 1, long: 1, spear: 1, slow: 1, berserk: 1, invinc: 1, ghost: 1, angel: 1, dawn: 1 };
+  /** v11: attack upgrade, multiplies weapon damage. */
+  atkMul = 1;
+  /** v11: charge of one dash (dash power upgrade). */
+  dashCharge = DASH_COST;
   private berserkT = 0;
   private wasGhost = false;
   maxShield = 100;
@@ -239,9 +249,23 @@ export class Player {
   get sizeMul() {
     return this.fx.ghost ? GHOST_SCALE : 1;
   }
-  /** Weapon reach multiplier (long sword). */
+  /** Weapon reach multiplier (long sword: longer with its power). */
   get reachMul() {
-    return this.fx.long ? LONG_MUL : 1;
+    return this.fx.long ? 1 + (LONG_MUL - 1) * powerGrow(this.pow.long, 0.5) : 1;
+  }
+  /** v11: how bold a perk looks (thicker, brighter) at its power. */
+  look(id: PerkId) {
+    return powerGrow(this.pow[id], 0.35);
+  }
+
+  /** v11: hero upgrades — health, attack, dash slots and power. Call before setting `hp`. */
+  applyUpgrades(u: Upgrades) {
+    this.maxHp = maxHpOf(u.hp);
+    this.hp = this.maxHp;
+    this.atkMul = attackMul(u.atk);
+    this.maxEnergy = dashSlots(u.slots) * DASH_COST;
+    this.energy = this.maxEnergy;
+    this.dashCharge = dashCharge(u.dash);
   }
 
   hurtbox(): Rect {
@@ -252,7 +276,7 @@ export class Player {
 
   /** Berserk: the whirl hits all around the player. */
   whirlBox(): Rect {
-    const r = this.weapon.range * FIG * this.reachMul * 1.05;
+    const r = this.weapon.range * FIG * this.reachMul * 1.05 * powerGrow(this.pow.berserk, 0.15);
     const f = this.footY;
     return { left: this.x - r, right: this.x + r, top: f - 140 * FIG * this.sizeMul, bottom: f + 6 };
   }
@@ -392,7 +416,9 @@ export class Player {
     if (ghost) {
       // Fly: up / down arrows move vertically, no gravity.
       const vy = (input.up || input.jumpPressed ? -1 : 0) + (input.down ? 1 : 0);
-      this.body.setVelocityY(Phaser.Math.Linear(this.body.velocity.y, vy * SPEED, Math.min(1, 12 * dt)));
+      // v11: ghost power flies faster, up to 2× at the max
+      const fly = SPEED * powerGrow(this.pow.ghost, 1 / 3);
+      this.body.setVelocityY(Phaser.Math.Linear(this.body.velocity.y, vy * fly, Math.min(1, 12 * dt)));
       if (this.body.top < 70 && this.body.velocity.y < 0) this.body.setVelocityY(0);
     }
 
@@ -437,9 +463,11 @@ export class Player {
         this.lastGroundAt = -1;
         sfx.jump();
         this.host.dustAt(this.x, this.footY, 5);
-      } else if (input.jumpPressed && !touchingLeft && !touchingRight && !this.flipUsed && !this.flipping && (input.left || input.right)) {
-        // Flip: a somersault that flies further and passes through zombies.
+      } else if (input.jumpPressed && !touchingLeft && !touchingRight && !this.flipUsed && !this.flipping && (input.left || input.right) && this.energy >= DASH_COST) {
+        // Flip: a somersault that flies further and passes through zombies. v11: it costs a dash cell.
         const dir = input.left && input.right ? this.facing : input.right ? 1 : -1;
+        this.energy -= DASH_COST;
+        this.lastDashAt = this.time;
         this.flipping = true;
         this.flipUsed = true;
         this.flipT = 0;
@@ -466,7 +494,7 @@ export class Player {
       this.attack = null;
       this.berserkT -= dt;
       if (this.berserkT <= 0) {
-        this.berserkT = BERSERK_TICK;
+        this.berserkT = BERSERK_TICK / powerGrow(this.pow.berserk, 0.25);
         this.host.playerSwing(this, Math.random() < 0.5 ? 'high' : 'low', this.whirlBox(), new Set());
         if (Math.random() < 0.35) sfx.swing(this.weapon.id === 'axe');
       }
@@ -563,7 +591,7 @@ export class Player {
   private startDash(dir: number, onGround: boolean) {
     this.energy -= DASH_COST;
     this.lastDashAt = this.time;
-    this.dash = { dir, t: 0, charge: DASH_COST, rammed: new Set(), ramming: false, air: !onGround };
+    this.dash = { dir, t: 0, charge: this.dashCharge, rammed: new Set(), ramming: false, air: !onGround };
     this.facing = dir;
     this.blocking = false;
     this.crouching = false;
@@ -645,8 +673,8 @@ export class Player {
       // haze around the floating ghost
       for (let i = 0; i < 5; i++) {
         const a = this.time * 2 + i * 1.3;
-        this.trail.fillStyle(ACC.main, 0.12);
-        this.trail.fillCircle(this.x + Math.cos(a) * 16, fy - 50 * sc + Math.sin(a * 1.3) * 26, 26 * sc + i * 2);
+        this.trail.fillStyle(ACC.main, Math.min(0.3, 0.12 * this.look('ghost')));
+        this.trail.fillCircle(this.x + Math.cos(a) * 16, fy - 50 * sc + Math.sin(a * 1.3) * 26, (26 * sc + i * 2) * powerGrow(this.pow.ghost, 0.1));
       }
     }
     const pts = drawFigure(g, this.x + ox, fy, this.facing, sc, this.cur, {
@@ -660,7 +688,7 @@ export class Player {
     });
     if (fx.long && this.guard < 0.5) {
       // accent edge on the stretched blade
-      g.lineStyle(2.5, ACC.main, 0.9);
+      g.lineStyle(2.5 * this.look('long'), ACC.main, 0.9);
       g.lineBetween(pts.hand.x + (pts.tip.x - pts.hand.x) * 0.3, pts.hand.y + (pts.tip.y - pts.hand.y) * 0.3, pts.tip.x, pts.tip.y);
     }
     if (fx.invinc) {
@@ -670,7 +698,7 @@ export class Player {
       const pulse = 1 + Math.sin(this.time * 6) * 0.04 + (this.time < this.blockFlashUntil ? 0.08 : 0);
       g.fillStyle(ACC.main, 0.13);
       g.fillEllipse(this.x, cy, 110 * FIG * pulse, 175 * FIG * pulse);
-      g.lineStyle(5, ACC.main, 0.85);
+      g.lineStyle(5 * this.look('invinc'), ACC.main, 0.85);
       g.strokeEllipse(this.x, cy, 110 * FIG * pulse, 175 * FIG * pulse);
       g.lineStyle(2, INK, 0.7);
       g.strokeEllipse(this.x, cy, 120 * FIG * pulse, 186 * FIG * pulse);
@@ -678,10 +706,11 @@ export class Player {
     if (fx.berserk) {
       const hb = this.hurtbox();
       const cy = hb.top + (hb.bottom - hb.top) * 0.35;
-      const R = this.weapon.range * FIG * this.reachMul * 0.75;
+      const R = this.weapon.range * FIG * this.reachMul * 0.75 * powerGrow(this.pow.berserk, 0.15);
+      const lk = this.look('berserk');
       for (let i = 0; i < 3; i++) {
-        const a0 = this.time * 20 + i * 2.1;
-        this.trail.lineStyle(6 - i, ACC.main, 0.55 - i * 0.12);
+        const a0 = this.time * 20 * powerGrow(this.pow.berserk, 0.25) + i * 2.1;
+        this.trail.lineStyle((6 - i) * lk, ACC.main, Math.min(0.9, (0.55 - i * 0.12) * (0.8 + 0.2 * lk)));
         this.trail.beginPath();
         this.trail.arc(this.x, cy, R - i * 10, a0, a0 + 1.8, false);
         this.trail.strokePath();
@@ -723,11 +752,11 @@ export class Player {
         const inner = 0.45;
         const ax = a.hx + (a.x - a.hx) * inner, ay = a.hy + (a.y - a.hy) * inner;
         const bx = b.hx + (b.x - b.hx) * inner, by = b.hy + (b.y - b.hy) * inner;
-        this.trail.fillStyle(fx.sword || fx.berserk ? ACC.main : INK_FAINT, (fx.sword ? 0.7 : 0.55) * k);
+        this.trail.fillStyle(fx.sword || fx.berserk ? ACC.main : INK_FAINT, Math.min(1, (fx.sword ? 0.7 * (0.85 + 0.15 * this.look('sword')) : 0.55)) * k);
         this.trail.fillPoints([{ x: ax, y: ay }, { x: a.x, y: a.y }, { x: b.x, y: b.y }, { x: bx, y: by }] as unknown as Phaser.Math.Vector2[], true);
       }
       const last = this.trailPts[n - 1];
-      this.trail.lineStyle(3, fx.sword ? ACC.dark : INK_SOFT, 0.6);
+      this.trail.lineStyle(fx.sword ? 3 * this.look('sword') : 3, fx.sword ? ACC.dark : INK_SOFT, 0.6);
       this.trail.beginPath();
       this.trail.moveTo(this.trailPts[0].x, this.trailPts[0].y);
       for (const p of this.trailPts) this.trail.lineTo(p.x, p.y);
