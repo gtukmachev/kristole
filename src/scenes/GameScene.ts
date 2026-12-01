@@ -357,11 +357,11 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     this.hud = { hp, score, combo, level, wave, banner, sub, hint, mute };
     if (this.chapter === 0 && this.levelIdx <= 0) {
       hint.setText(keyHint(
-        '← →  move    ↑ / Space  jump (again in air = flip)    ↓  duck    W  swing up    S  swing down    A / D  block    1…0  perks    Esc  pause',
+        '← →  move (double-tap = dash)    ↑ / Space  jump (again in air = flip)    ↓  duck    W  swing up    S  swing down    A / D  block    1…0  perks    Esc  pause',
         touchHint({
-          joy1: 'Stick: walk, ↑ jump (again in air = flip), ↓ duck\nButtons: swing up, swing down, block · tap a perk at the top',
-          joy2: 'Stick: walk, ↑ jump, on up into the outer ring = flip, ↓ duck\nButtons: swing up, swing down, block · tap a perk at the top',
-          simple: 'Hold left / right: walk · swipe up: jump, up-and-sideways: flip · swipe down: duck\nTap: swing · press up high: block · tap a perk at the top',
+          joy1: 'Stick: walk, ↑ jump (again in air = flip), ↓ duck, sideways flick = dash\nButtons: swing up, swing down, block · tap a perk at the top',
+          joy2: 'Stick: walk, ↑ jump, on up into the outer ring = flip, sideways into it = dash, ↓ duck\nButtons: swing up, swing down, block · tap a perk at the top',
+          simple: 'Hold left / right: walk · swipe up: jump, up-and-sideways: flip · swipe sideways: dash · swipe down: duck\nTap: swing · press up high: block · tap a perk at the top',
         }),
       ));
       if (isTouch()) hint.setY(HEIGHT - 190);
@@ -442,6 +442,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     if (this.touch) mergeTouch(input, this.touch.read());
     if (this.phase === 'over' || this.phase === 'enter') {
       input.left = input.right = input.down = input.jumpPressed = input.swingHigh = input.swingLow = input.block = false;
+      input.dash = 0;
       if (this.phase === 'enter') input.right = this.player.x < ARENA_LEFT + 200;
     }
     this.player.update(dt, input);
@@ -497,9 +498,36 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     return best;
   }
 
+  /** A dash rams through zombies: each new one costs charge and is shoved aside (see Player.ram). */
+  ram(_player: Player, box: Rect, dir: number, rammed: Set<unknown>, charge: number) {
+    let touching = false;
+    // nearest first: the dash meets them in that order
+    const hit = this.zombies
+      .filter((z) => z.alive && z.state !== 'rising' && z.state !== 'falling' && overlap(box, z.hurtbox()))
+      .sort((a, b) => (a.x - b.x) * dir);
+    for (const z of hit) {
+      touching = true;
+      if (rammed.has(z)) continue;
+      rammed.add(z);
+      const cost = z.ramCost;
+      const through = charge >= cost;
+      charge = through ? charge - cost : -1;
+      z.rammed(dir, through ? 420 : 220);
+      const hb = z.hurtbox();
+      this.impact(dir > 0 ? hb.left + 4 : hb.right - 4, hb.top + (hb.bottom - hb.top) * 0.5, through ? 0.8 : 1.2);
+      this.dustAt(z.x, z.footY, 5);
+      sfx.block();
+      if (!through) {
+        this.cameras.main.shake(80, 0.004);
+        break;
+      }
+    }
+    return { charge, touching };
+  }
+
   private separatePlayer() {
     const p = this.player;
-    if (p.dead || p.flipping || p.fx.ghost) return; // a flip (and the ghost) passes through zombies
+    if (p.dead || p.flipping || p.dashing || p.fx.ghost) return; // a flip, a dash (and the ghost) pass through zombies
     const pr = p.hurtbox();
     for (const z of this.zombies) {
       if (!z.alive || z.state === 'rising' || z.state === 'falling') continue;
@@ -532,6 +560,7 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
       soundAt: SOUND_BTN,
       onSound: () => sfx.toggleMute(),
       inAir: () => !this.player.onGround,
+      ghost: () => this.player.fx.ghost,
     }, this.touchScheme);
   }
 
@@ -1445,6 +1474,23 @@ export class GameScene extends Phaser.Scene implements PlayerHost, ZombieHost {
     for (let i = x + w * sf; i < x + w; i += 5) hp.lineBetween(i, sy + sh, Math.min(i + 5, x + w), sy);
     hp.lineStyle(2, broke && Math.floor(this.time.now / 120) % 2 ? ACC.main : INK, 1);
     hp.strokeRect(x, sy, w, sh);
+    // Dash energy under the shield: one cell per dash, a full cell in the accent colour.
+    {
+      const p = this.player;
+      const ey = sy + sh + 5, eh = 8;
+      const cells = Math.round(p.maxEnergy / p.dashCost);
+      const gap = 4, cw = (w - gap * (cells - 1)) / cells;
+      for (let i = 0; i < cells; i++) {
+        const cx = x + i * (cw + gap);
+        const f = Phaser.Math.Clamp((p.energy - i * p.dashCost) / p.dashCost, 0, 1);
+        hp.fillStyle(0xffffff, 1);
+        hp.fillRect(cx, ey, cw, eh);
+        hp.fillStyle(f >= 1 ? ACC.main : 0x999999, 1);
+        hp.fillRect(cx, ey, cw * f, eh);
+        hp.lineStyle(2, INK, 1);
+        hp.strokeRect(cx, ey, cw, eh);
+      }
+    }
     this.perkBar.draw(this.perkCounts, this.perkLeft.map((l, i) => (l > 0 ? l / (PERKS[i].durationMs / 1000) : 0)), this.time.now / 1000);
     score.setText(String(this.score).padStart(6, '0'));
     combo.setText(this.combo > 1 && this.comboTimer > 0 ? `COMBO x${Math.min(this.combo, 5)}` : '');

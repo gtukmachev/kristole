@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { PlayerInput } from './Player';
+import type { TouchState } from './TouchInput';
 
 export type GameKeys = Record<'w' | 'a' | 's' | 'd' | 'up' | 'down' | 'left' | 'right' | 'space' | 'esc' | 'm', Phaser.Input.Keyboard.Key>;
 
@@ -13,10 +14,30 @@ export function addGameKeys(scene: Phaser.Scene): GameKeys {
   }) as GameKeys;
 }
 
-/** Arrows (+ Space) move, WASD fights: W / S swing, A / D guard. */
+/** Two presses of the same arrow this close together (ms): a dash. */
+export const DOUBLE_TAP_MS = 260;
+const lastPress = new WeakMap<Phaser.Input.Keyboard.Key, number>();
+
+/** Second press of ← / → soon after the first one (the first press still just walks). */
+function doubleTap(key: Phaser.Input.Keyboard.Key, justDown: boolean): boolean {
+  if (!justDown) return false;
+  const now = performance.now();
+  const prev = lastPress.get(key);
+  if (prev !== undefined && now - prev < DOUBLE_TAP_MS) {
+    lastPress.delete(key); // a third press starts over
+    return true;
+  }
+  lastPress.set(key, now);
+  return false;
+}
+
+/** Arrows (+ Space) move, WASD fights: W / S swing, A / D guard. Double-tap ← / →: dash. */
 export function keyboardInput(k: GameKeys): PlayerInput {
   const JD = Phaser.Input.Keyboard.JustDown;
+  const dashL = doubleTap(k.left, JD(k.left));
+  const dashR = doubleTap(k.right, JD(k.right));
   return {
+    dash: dashR ? 1 : dashL ? -1 : 0,
     left: k.left.isDown,
     right: k.right.isDown,
     down: k.down.isDown,
@@ -29,7 +50,8 @@ export function keyboardInput(k: GameKeys): PlayerInput {
 }
 
 /** Add the touch controls on top of the keys (both work at once). */
-export function mergeTouch(input: PlayerInput, t: { left: boolean; right: boolean; down: boolean; up: boolean; jumpPressed: boolean; swingHigh: boolean; swingLow: boolean; block: boolean }) {
+export function mergeTouch(input: PlayerInput, t: TouchState) {
+  if (!input.dash && t.dash) input.dash = t.dash;
   input.left ||= t.left;
   input.right ||= t.right;
   input.down ||= t.down;

@@ -25,6 +25,8 @@ export interface PlayerInput {
   block: boolean;
   /** Up arrow held (the ghost flies up). */
   up?: boolean;
+  /** Dash this frame: -1 left, 1 right (double-tap ← / →, sideways swipe, sideways flick of the stick). */
+  dash?: number;
 }
 
 /** Perks currently working on the player (set by the scene every frame). */
@@ -113,6 +115,20 @@ const SHIELD_REGEN_SLOW = 12;
 const SHIELD_REGEN_GUARD = 8;
 const FLIP_TIME = 0.5;
 
+/**
+ * Dash (v10): a fast low slide sideways that rams through zombies. Energy: one dash takes one cell
+ * (DASH_COST), the bar has two by default (later upgrades raise maxEnergy). Every zombie it pushes through
+ * eats from the dash's charge (stronger zombies more); charge gone = the dash stops, stuck in the crowd.
+ */
+const DASH_COST = 50;
+const DASH_SPEED = 900;
+const DASH_TIME = 0.3;
+/** Speed while ramming through a zombie (× DASH_SPEED). */
+const DASH_RAM_SLOW = 0.6;
+const ENERGY_REGEN = 22;
+const ENERGY_REGEN_DELAY = 0.6;
+const P_DASH = pose({ lean: 0.55, head: -0.25, fThigh: 1.15, fShin: -0.2, bThigh: -0.75, bShin: -0.55, fUpper: 1.25, fFore: 1.6, bUpper: -1.3, bFore: -0.9, weapon: 2.0, lift: -6 });
+
 export interface PlayerHost {
   playerSwing(player: Player, kind: SwingKind, box: Rect, hitOnce: Set<unknown>): void;
   playerDied(player: Player): void;
@@ -120,6 +136,12 @@ export interface PlayerHost {
   /** Distance from x to the nearest hittable zombie's near edge in direction dir, or null. */
   nearestAhead(x: number, dir: number): number | null;
   throwSpear(player: Player, kind: SwingKind, x: number, y: number): void;
+  /**
+   * A dash touches zombies in `box`: each one not in `rammed` yet costs charge and is shoved aside.
+   * Returns the charge left (below 0 = a zombie it can't get through: the dash stops) and whether the box
+   * is inside a zombie right now (pushing through it is slower).
+   */
+  ram(player: Player, box: Rect, dir: number, rammed: Set<unknown>, charge: number): { charge: number; touching: boolean };
 }
 
 export class Player {
@@ -163,6 +185,12 @@ export class Player {
   private blockFlashUntil = 0;
   private flipT = 0;
   private flipUsed = false;
+  /** Dash energy (v10): the HUD bar under the shield, in cells of `dashCost`. */
+  maxEnergy = 2 * DASH_COST;
+  energy = 2 * DASH_COST;
+  readonly dashCost = DASH_COST;
+  private lastDashAt = -9;
+  private dash: { dir: number; t: number; charge: number; rammed: Set<unknown>; ramming: boolean; air: boolean } | null = null;
   /** 0..1 how far the shield is unfolded. */
   private guard = 0;
   private nextAttackAt = 0;
@@ -196,6 +224,9 @@ export class Player {
   }
   get onGround() {
     return this.body.blocked.down;
+  }
+  get dashing() {
+    return !!this.dash;
   }
   get shieldBrokenRecently() {
     return this.time - this.shieldBrokeAt < 1.2;
@@ -291,6 +322,7 @@ export class Player {
     this.hurtUntil = this.time + 0.28;
     this.attack = null;
     this.blocking = false;
+    this.endDash();
     this.body.setVelocity(fromDir * 260, -260);
     sfx.playerHurt();
     if (this.hp <= 0) this.die(fromDir);
@@ -298,6 +330,7 @@ export class Player {
   }
 
   private die(fromDir: number) {
+    this.endDash();
     this.dead = true;
     this.deadT = 0;
     this.body.setAllowGravity(true);
@@ -327,6 +360,7 @@ export class Player {
     // ...except right after a guard break: then it stays empty for a moment.
     if (this.time - this.shieldBrokeAt > SHIELD_REGEN_DELAY) this.shield = Math.min(this.maxShield, this.shield + regen * dt);
     this.guard += ((this.blocking ? 1 : 0) - this.guard) * Math.min(1, dt * 12);
+    if (!this.dash && this.time - this.lastDashAt > ENERGY_REGEN_DELAY) this.energy = Math.min(this.maxEnergy, this.energy + ENERGY_REGEN * dt);
     if (onGround && !this.wasOnGround && !this.dead) {
       this.cur = { ...this.cur, lift: -4 };
       this.host.dustAt(this.x, this.footY, 8);
@@ -337,6 +371,7 @@ export class Player {
       this.wasGhost = this.fx.ghost;
       this.body.setAllowGravity(!this.fx.ghost);
       if (this.fx.ghost) {
+        this.endDash();
         this.flipping = false;
         this.cur = { ...this.cur, rot: 0 };
       }
@@ -361,8 +396,14 @@ export class Player {
       if (this.body.top < 70 && this.body.velocity.y < 0) this.body.setVelocityY(0);
     }
 
+    // Dash: a double-tap / sideways swipe. Not while hurt, flipping or flying as the ghost.
+    if (input.dash && !this.dash && !hurt && !ghost && !this.flipping && this.energy >= DASH_COST) this.startDash(input.dash, onGround);
+    if (this.dash) this.updateDash(dt);
+
     // Horizontal movement.
-    if (!hurt && !locked) {
+    if (this.dash) {
+      // the dash drives the body (a swing in it is a dash attack)
+    } else if (!hurt && !locked) {
       let dirX = 0;
       if (input.left) dirX -= 1;
       if (input.right) dirX += 1;
@@ -378,7 +419,7 @@ export class Player {
       this.body.setVelocityX(this.body.velocity.x * 0.88);
     }
     // Lunge: the target is a bit too far, take a step into the swing.
-    if (this.attack?.lunge && this.attack.t < 0.5 && onGround) this.body.setVelocityX(this.facing * 430);
+    if (this.attack?.lunge && this.attack.t < 0.5 && onGround && !this.dash) this.body.setVelocityX(this.facing * 430);
 
     // Jumping (with a little buffer + coyote time so it feels fair).
     if (input.jumpPressed) this.jumpBufferedAt = this.time;
@@ -445,13 +486,14 @@ export class Player {
       const kind: SwingKind = input.swingHigh ? 'high' : 'low';
       const ctx: AttackCtx = !onGround ? 'air' : this.crouching ? 'crouch' : 'stand';
       let lunge = false;
-      if (ctx === 'stand') {
+      if (ctx === 'stand' && !this.dash) {
         const d = this.host.nearestAhead(this.x, this.facing);
         const reach = this.weapon.range * FIG * this.reachMul;
         lunge = d !== null && d > reach - 12 && d < reach + 80;
       }
       this.attack = { kind, ctx, variant: Math.floor(Math.random() * 3), t: 0, hit: new Set(), swung: false, lunge, spin: this.flipping };
       this.blocking = false;
+      if (this.dash) this.facing = this.dash.dir;
       this.nextAttackAt = this.time + this.weapon.swingMs / 1000 + 0.04;
       this.trailPts = [];
       if (ctx === 'air' && kind === 'low' && !ghost && !this.flipping) this.body.setVelocityY(Math.max(this.body.velocity.y, 0) + 380);
@@ -504,6 +546,7 @@ export class Player {
         return;
       }
       if (hurt) target = P_HURT;
+      else if (this.dash) target = P_DASH;
       else if (this.blocking) target = this.crouching ? P_CBLOCK : P_BLOCK;
       else if (!onGround) target = this.body.velocity.y < 0 ? P_JUMP : P_FALL;
       else if (this.crouching) target = P_CROUCH;
@@ -515,6 +558,53 @@ export class Player {
       this.cur = lerpPose(this.cur, target, 1 - Math.exp(-dt * 22));
     }
     this.draw();
+  }
+
+  private startDash(dir: number, onGround: boolean) {
+    this.energy -= DASH_COST;
+    this.lastDashAt = this.time;
+    this.dash = { dir, t: 0, charge: DASH_COST, rammed: new Set(), ramming: false, air: !onGround };
+    this.facing = dir;
+    this.blocking = false;
+    this.crouching = false;
+    // in the air it flies flat for a moment
+    if (!onGround) {
+      this.body.setAllowGravity(false);
+      this.body.setVelocityY(0);
+    }
+    this.body.setVelocityX(dir * DASH_SPEED);
+    sfx.flip();
+    if (onGround) this.host.dustAt(this.x - dir * 14, this.footY, 6);
+  }
+
+  private updateDash(dt: number) {
+    const d = this.dash!;
+    // pushing through is slower but goes as far: the dash lasts longer then
+    d.t += dt * (d.ramming ? DASH_RAM_SLOW : 1);
+    const hb = this.hurtbox();
+    // the front half of the body rams: zombies behind are already passed
+    const box = { ...hb, left: d.dir > 0 ? this.x : hb.left - 6, right: d.dir > 0 ? hb.right + 6 : this.x };
+    const r = this.host.ram(this, box, d.dir, d.rammed, d.charge);
+    d.charge = r.charge;
+    d.ramming = r.touching;
+    if (d.charge < 0 || d.t >= DASH_TIME || (d.dir > 0 ? this.body.right >= ARENA_RIGHT - 1 : this.body.left <= ARENA_LEFT + 1)) {
+      this.endDash();
+      return;
+    }
+    // fade out at the end, slower while pushing through
+    const k = d.t > DASH_TIME * 0.7 ? 1 - ((d.t - DASH_TIME * 0.7) / (DASH_TIME * 0.3)) * 0.6 : 1;
+    this.body.setVelocityX(d.dir * DASH_SPEED * k * (d.ramming ? DASH_RAM_SLOW : 1));
+    if (d.air) this.body.setVelocityY(0);
+    if (this.onGround && Math.random() < 0.5) this.host.dustAt(this.x - d.dir * 12, this.footY, 1);
+  }
+
+  private endDash() {
+    const d = this.dash;
+    if (!d) return;
+    this.dash = null;
+    this.lastDashAt = this.time;
+    if (d.air && !this.fx.ghost && !this.dead) this.body.setAllowGravity(true);
+    this.body.setVelocityX(d.dir * SPEED * 0.6);
   }
 
   private walkPose(dt: number): Pose {

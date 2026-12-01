@@ -248,7 +248,10 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
     this.touch?.draw();
     const input = keyboardInput(this.keys);
     if (this.touch) mergeTouch(input, this.touch.read());
-    if (this.sliding) input.left = input.right = input.down = input.jumpPressed = input.swingHigh = input.swingLow = input.block = false;
+    if (this.sliding) {
+      input.left = input.right = input.down = input.jumpPressed = input.swingHigh = input.swingLow = input.block = false;
+      input.dash = 0;
+    }
     p.update(dt, input);
     this.dummy?.update(dt, p.x);
   }
@@ -283,6 +286,19 @@ export class PracticeScene extends Phaser.Scene implements PlayerHost {
 
   throwSpear() {
     /* no spears here */
+  }
+
+  /** A dash rams the dummy: it swings back on its spring, and the hero slides through. */
+  ram(_player: Player, box: Rect, dir: number, rammed: Set<unknown>, charge: number) {
+    const d = this.dummy;
+    if (!d || !overlap(box, d.hurtbox())) return { charge, touching: false };
+    if (!rammed.has(d)) {
+      rammed.add(d);
+      d.hit('high', dir);
+      sfx.block();
+      charge -= 12;
+    }
+    return { charge, touching: true };
   }
 
   static titleOf(id: SchemeId) {

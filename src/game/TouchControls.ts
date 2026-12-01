@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { FONT_SLAB, HEIGHT, INK, PAPER, WIDTH, hex } from './constants';
 import { LAYOUT_LIMITS, defaultLayout, joyLayout, setJoyLayout, type FightButton, type JoyLayout, type SchemeId } from './controls';
-import { inOuterUp } from './gestures';
+import { inOuterSide, inOuterUp, newSideFlick, sideFlick } from './gestures';
 import { TOP_BAR_Y, TouchInput, emptyTouch, type TouchHost, type TouchOptions, type TouchState } from './TouchInput';
 
 /**
@@ -30,6 +30,10 @@ export class JoystickControls extends TouchInput {
   /** Joystick 2: thumb in the outer ring (upper part) / a flip waiting for the next frame. */
   private inOuter = false;
   private pendingJump = false;
+  /** Joystick 2: thumb in the side part of the outer ring (-1 / 1, a dash) or 0. */
+  private inOuterSide = 0;
+  /** Joystick 1: the sideways flick (dash). */
+  private flick = newSideFlick();
   private stick: { id: number; bx: number; by: number; x: number; y: number } | null = null;
   private held = new Map<number, FightButton>();
   private swings: FightButton[] = [];
@@ -71,6 +75,8 @@ export class JoystickControls extends TouchInput {
     this.armed = true;
     this.troughDy = null;
     this.inOuter = false;
+    this.inOuterSide = 0;
+    this.flick = newSideFlick();
     this.pendingJump = false;
     this.drag = null;
     this.pinch = null;
@@ -334,6 +340,10 @@ export class JoystickControls extends TouchInput {
         }
         this.inOuter = outer;
         if (dy > -R * 0.3) this.armed = true;
+        // sideways into the outer ring: a dash that way
+        const side = inOuterSide(dx, dy, R, this.inOuterSide, this.lay.outerK);
+        if (side && !this.inOuterSide) st.dash = side;
+        this.inOuterSide = side;
       }
       // jump: push up. Second jump (flip in the air, wall bounce): a tiny ease-off and push again.
       else if (this.armed) {
@@ -355,10 +365,14 @@ export class JoystickControls extends TouchInput {
       }
       // back near the middle: the next push is a first jump again
       if (dy > -R * 0.3 && this.armed) this.troughDy = null;
+      // Joystick 1: a sideways flick (ease off, push again) = a dash
+      if (this.rings === 1) st.dash = sideFlick(this.flick, dx, dy, R, this.scene.time.now);
     } else {
       this.armed = true;
       this.troughDy = null;
       this.inOuter = false;
+      this.inOuterSide = 0;
+      this.flick = newSideFlick();
     }
     for (const b of this.swings.splice(0)) {
       if (b === 'high') st.swingHigh = true;
@@ -384,11 +398,12 @@ export class JoystickControls extends TouchInput {
     if (this.rings === 2) {
       // the outer ring: lit while the thumb is in it
       const outerR = this.outerR + 24;
-      if (this.inOuter) {
+      const lit = this.inOuter || !!this.inOuterSide;
+      if (lit) {
         g.fillStyle(INK, 0.28);
         g.fillCircle(bx, by, outerR);
       }
-      g.lineStyle(this.inOuter ? 6 : 3, INK, this.inOuter ? 0.75 : on ? 0.4 : 0.2);
+      g.lineStyle(lit ? 6 : 3, INK, lit ? 0.75 : on ? 0.4 : 0.2);
       g.strokeCircle(bx, by, outerR);
     }
     g.fillStyle(PAPER, on ? 0.35 : 0.2);
@@ -400,7 +415,7 @@ export class JoystickControls extends TouchInput {
     if (s) {
       const dx = s.x - s.bx;
       const dy = s.y - s.by;
-      const max = this.inOuter ? this.outerR : R;
+      const max = this.inOuter || this.inOuterSide ? this.outerR : R;
       const d = Math.min(max, Math.hypot(dx, dy)) / (Math.hypot(dx, dy) || 1);
       kx += dx * d;
       ky += dy * d;

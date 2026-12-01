@@ -36,6 +36,8 @@ export type SpawnMode = 'rise' | 'emerge' | 'drop' | 'parachute';
 
 let seedCounter = 1;
 
+const RAM_COST: Record<ZombieSize, number> = { small: 6, medium: 12, big: 34, giant: 90 };
+
 export class Zombie {
   readonly zone: Phaser.GameObjects.Zone;
   readonly body: Phaser.Physics.Arcade.Body;
@@ -185,6 +187,24 @@ export class Zombie {
       this.body.setVelocityX(dirX * knockback / (this.def.heavy ? 2 : 1));
     }
     return false;
+  }
+
+  /**
+   * Dash charge it takes to push through this zombie (v10): bigger and stronger (later levels) costs more.
+   * One dash has 50: about four lvl-1 medium zombies, one big, never a giant.
+   */
+  get ramCost() {
+    return RAM_COST[this.size] * (this.maxHp / this.def.hp);
+  }
+
+  /** Rammed by a dash: shoved aside and knocked out of its swing (the heavy ones fly half as far). */
+  rammed(dirX: number, speed: number) {
+    if (!this.alive || this.state === 'rising' || this.state === 'falling') return;
+    this.setState('hurt');
+    this.aimLow = false;
+    this.poiseUntil = this.time + 1;
+    this.flashUntil = this.time + 0.08;
+    this.body.setVelocityX(dirX * speed / (this.def.heavy ? 2 : 1));
   }
 
   knockOffHead() {

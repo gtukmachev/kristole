@@ -21,6 +21,8 @@ export interface TouchHost {
   onSound?(): void;
   /** The hero is in the air (Simple: a short touch then doesn't steer). */
   inAir?(): boolean;
+  /** The hero flies as the ghost (Simple: swipes and the lower tap zone steer up / down). */
+  ghost?(): boolean;
 }
 
 export interface TouchState {
@@ -32,9 +34,11 @@ export interface TouchState {
   swingHigh: boolean;
   swingLow: boolean;
   block: boolean;
+  /** Dash this frame: -1 left, 1 right, 0 none. */
+  dash: number;
 }
 
-export const emptyTouch = (): TouchState => ({ left: false, right: false, down: false, up: false, jumpPressed: false, swingHigh: false, swingLow: false, block: false });
+export const emptyTouch = (): TouchState => ({ left: false, right: false, down: false, up: false, jumpPressed: false, swingHigh: false, swingLow: false, block: false, dash: 0 });
 
 /** Touches above this line belong to the top bar (perks, pause, the Controls screen header). */
 export const TOP_BAR_Y = 135;

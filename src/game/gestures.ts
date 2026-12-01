@@ -20,6 +20,86 @@ export function inOuterUp(dx: number, dy: number, travel: number, wasIn: boolean
   return dy < -travel * start && -dy > Math.abs(dx) * 0.8;
 }
 
+/**
+ * Joystick 2 (v10): is the thumb in the side part of the outer ring? -1 left, 1 right, 0 no.
+ * Same in / out gap as up, and clearly sideways (not the up part, which is the flip).
+ */
+export function inOuterSide(dx: number, dy: number, travel: number, wasIn: number, outerK = OUTER_MAX): number {
+  if (wasIn) return dx * wasIn > travel * OUTER_OUT ? wasIn : 0;
+  const start = 1 + (OUTER_IN - 1) * ((outerK - 1) / (OUTER_MAX - 1));
+  if (Math.abs(dx) > travel * start && Math.abs(dx) > Math.abs(dy) * 1.2) return dx < 0 ? -1 : 1;
+  return 0;
+}
+
+/**
+ * Joystick 1 (v10): a sideways flick = a dash, like the second jump upward: the thumb holds a side,
+ * eases off a bit (or goes back to the middle) and pushes that way again soon. Pure state machine.
+ */
+export interface SideFlick {
+  /** Side being held (-1 / 1) or 0. */
+  side: number;
+  /** Furthest the thumb went that way (|dx|) since the last push. */
+  peak: number;
+  /** Eased off: lowest |dx| since, and when (ms); null = not eased off. */
+  trough: number | null;
+  troughAt: number;
+}
+export const newSideFlick = (): SideFlick => ({ side: 0, peak: 0, trough: null, troughAt: 0 });
+/** Walk threshold (× travel): past it the thumb holds a side. */
+export const SIDE_WALK = 0.3;
+/** Ease off this much (× travel) to arm the flick… */
+export const SIDE_REARM = 0.15;
+/** …and push again this much past the lowest point, within this time. */
+export const SIDE_FLICK = 0.2;
+export const SIDE_FLICK_MS = 380;
+
+/** Feed one frame of the thumb (dx from the stick centre). Returns -1 / 1 on a dash, else 0. */
+export function sideFlick(s: SideFlick, dx: number, dy: number, travel: number, now: number): number {
+  const sideNow = Math.abs(dx) > travel * SIDE_WALK && Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 0;
+  const a = Math.abs(dx);
+  if (s.trough !== null) {
+    if (now - s.troughAt > SIDE_FLICK_MS && a <= s.trough + travel * SIDE_FLICK) {
+      // too slow: a fresh start
+      s.trough = null;
+      s.side = sideNow;
+      s.peak = sideNow ? a : 0;
+      return 0;
+    }
+    if (Math.sign(dx) === s.side && sideNow === s.side && a > s.trough + travel * SIDE_FLICK) {
+      s.trough = null;
+      s.peak = a;
+      return s.side;
+    }
+    if (sideNow === -s.side) {
+      // the other way: that is just walking back
+      s.side = sideNow;
+      s.trough = null;
+      s.peak = a;
+      return 0;
+    }
+    if (Math.sign(dx) === s.side || a < travel * SIDE_WALK) {
+      if (a < s.trough) {
+        s.trough = a;
+      }
+    }
+    return 0;
+  }
+  if (sideNow && sideNow !== s.side) {
+    s.side = sideNow;
+    s.peak = a;
+    return 0;
+  }
+  if (!s.side) return 0;
+  if (Math.sign(dx) === s.side) s.peak = Math.max(s.peak, a);
+  // eased off (or let go to the middle): armed
+  const along = Math.sign(dx) === s.side ? a : 0;
+  if (along < s.peak - travel * SIDE_REARM) {
+    s.trough = along;
+    s.troughAt = now;
+  }
+  return 0;
+}
+
 // ---- Simple scheme: taps, holds and swipes anywhere (sizes in centimetres of the real screen)
 
 /** CSS pixels per centimetre on phones and tablets (about; browsers don't tell the real size). */
@@ -35,9 +115,9 @@ export const HOLD_MS = 170;
 /** Height of the control strip at the bottom; above it is the block zone. */
 export const CONTROL_STRIP_CM = 4.5;
 
-export type SwipeDir = 'up' | 'upLeft' | 'upRight' | 'down';
+export type SwipeDir = 'up' | 'upLeft' | 'upRight' | 'down' | 'left' | 'right';
 
-/** Direction of a swipe (screen coordinates: y grows down), or null for a sideways one. */
+/** Direction of a swipe (screen coordinates: y grows down). Flat sideways (v10) = a dash. */
 export function swipeDir(dx: number, dy: number): SwipeDir | null {
   if (dy < 0 && -dy > Math.abs(dx) * 0.45) {
     // up: straight (within ~25° of vertical) or up-and-sideways
@@ -45,7 +125,8 @@ export function swipeDir(dx: number, dy: number): SwipeDir | null {
     return dx < 0 ? 'upLeft' : 'upRight';
   }
   if (dy > 0 && dy > Math.abs(dx)) return 'down';
-  return null;
+  if (dx === 0) return null;
+  return dx < 0 ? 'left' : 'right';
 }
 
 /** What one finger is, so far. `moved` and `swipe` in centimetres, `ms` since it touched. */

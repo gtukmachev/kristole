@@ -9,6 +9,9 @@ import { TOP_BAR_Y, TouchInput, emptyTouch, type TouchHost, type TouchOptions, t
  *  - hold a finger on the right half: walk right; on the left half: walk left (at once, from the touch);
  *  - swipe up: jump; swipe up-and-sideways: jump and flip the way of the swipe (even against the walk);
  *  - swipe down: duck and stay down until you jump or walk;
+ *  - swipe left / right (v10): dash that way;
+ *  - as the ghost (v10): swipe up / down = fly up / down while the finger stays on the glass (and a moment
+ *    after); with "by height" swings a tap in the lower zone also flies down a bit;
  *  - tap: swing (alternately up / down, or by height: upper half of the strip = up, lower = down);
  *  - press above the strip: block, while held.
  * One thumb walks, the other swipes or taps; either hand can do anything (it's symmetric).
@@ -31,6 +34,9 @@ interface Finger {
 
 /** How long the flip keeps its direction held (the player needs a side pressed for it). */
 const FLIP_DIR_MS = 250;
+/** Ghost: a swipe flies on this long after the finger leaves the glass; a low tap flies down this long. */
+const GHOST_FLY_MS = 250;
+const GHOST_TAP_MS = 300;
 
 export class SimpleControls extends TouchInput {
   private fingers = new Map<number, Finger>();
@@ -41,6 +47,9 @@ export class SimpleControls extends TouchInput {
   private swings: ('high' | 'low')[] = [];
   private nextHigh = true;
   private ducked = false;
+  private dash = 0;
+  /** Ghost flight from a swipe / low tap: -1 up, 1 down; while `finger` is held, then until `until`. */
+  private ghostFly: { dir: number; finger: Finger | null; until: number } | null = null;
   private flash: { x: number; y: number; at: number } | null = null;
 
   private lines: SimpleLines = simpleLines();
@@ -60,6 +69,8 @@ export class SimpleControls extends TouchInput {
     this.flipDirUntil = 0;
     this.swings = [];
     this.ducked = false;
+    this.dash = 0;
+    this.ghostFly = null;
     this.lineDrag = null;
     this.lines = simpleLines();
   }
@@ -167,7 +178,7 @@ export class SimpleControls extends TouchInput {
     const k = fingerKind(moved, this.now() - f.t0);
     if (k === 'swipe') {
       f.kind = 'swipe';
-      this.swipe(swipeDir(f.x - f.x0, f.y - f.y0));
+      this.swipe(swipeDir(f.x - f.x0, f.y - f.y0), f);
     } else if (k === 'hold') {
       f.kind = 'hold';
       this.ducked = false; // walking stands you up
@@ -196,8 +207,18 @@ export class SimpleControls extends TouchInput {
     return side('pending');
   }
 
-  private swipe(dir: ReturnType<typeof swipeDir>) {
+  private swipe(dir: ReturnType<typeof swipeDir>, f: Finger) {
     if (!dir) return;
+    if (dir === 'left' || dir === 'right') {
+      this.dash = dir === 'left' ? -1 : 1;
+      return;
+    }
+    if (this.host.ghost?.()) {
+      // the ghost flies, while the finger stays on the glass
+      this.ducked = false;
+      this.ghostFly = { dir: dir === 'down' ? 1 : -1, finger: f, until: 0 };
+      return;
+    }
     if (dir === 'down') {
       this.ducked = true;
       return;
@@ -222,6 +243,8 @@ export class SimpleControls extends TouchInput {
       this.nextHigh = !this.nextHigh;
     }
     this.swings.push(high ? 'high' : 'low');
+    // the ghost: a tap in the lower zone also flies down a bit
+    if (!high && simpleSwing() === 'height' && this.host.ghost?.()) this.ghostFly = { dir: 1, finger: null, until: this.now() + GHOST_TAP_MS };
     this.flash = { x: f.x0, y: f.y0, at: this.now() };
   }
 
@@ -247,6 +270,21 @@ export class SimpleControls extends TouchInput {
       }
     }
     st.down = this.ducked;
+    if (this.dash) {
+      st.dash = this.dash;
+      this.dash = 0;
+    }
+    const gf = this.ghostFly;
+    if (gf) {
+      // the swipe's finger let go: fly on a moment, then stop
+      if (gf.finger && ![...this.fingers.values()].includes(gf.finger)) {
+        gf.finger = null;
+        gf.until = this.now() + GHOST_FLY_MS;
+      }
+      if (!gf.finger && this.now() >= gf.until) this.ghostFly = null;
+      else if (gf.dir < 0) st.up = true;
+      else st.down = true;
+    }
     for (const f of this.fingers.values()) if (f.kind === 'block') st.block = true;
     for (const s of this.swings.splice(0)) {
       if (s === 'high') st.swingHigh = true;
